@@ -1,0 +1,18 @@
+# Local-only dependencies and model exports
+/BongoCat/vendor/cubism/*/Core/
+/model/
+*.cmo3
+*.psd
+*.zip
+*.exe
+*.log
+.env
+.env.*
+target/
+node_modules/
+__pycache__/
+*.pyc
+/.bongo-tools/
+/backups/
+/handoff-*/
+/CONTEXT.md
