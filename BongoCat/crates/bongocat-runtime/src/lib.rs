@@ -69,10 +69,20 @@ use random_behavior::{RandomBehaviorScheduler, system_seed};
 pub use rendering::walk::WalkSample;
 
 /// Length of either idle action, including settling and waking.
-pub const DAYDREAM_DURATION: Duration = Duration::from_secs(5);
+pub const DAYDREAM_DURATION: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdlePose {
+    /// Perched on a window edge.
+    WindowSeat {
+        elapsed: Duration,
+        /// Performance time and blend for a manual or music-driven guitar pose.
+        music: Option<(Duration, Duration)>,
+    },
+    Juice {
+        elapsed: Duration,
+        seat: Option<Duration>,
+    },
     Desk(Duration),
     Guitar(Duration),
     /// An unbounded performance. Only the blend clock winds down on pause.
@@ -83,10 +93,21 @@ pub enum IdlePose {
 }
 
 impl IdlePose {
+    /// The same guitar entrance and release apply standing or seated.
+    pub fn guitar_timing(self) -> Option<(Duration, Duration)> {
+        match self {
+            Self::Music { elapsed, blend } => Some((elapsed, blend)),
+            Self::Guitar(t) => Some((t, t.min(DAYDREAM_DURATION.saturating_sub(t)))),
+            Self::Desk(_) | Self::Juice { .. } | Self::WindowSeat { .. } => None,
+        }
+    }
+
     fn elapsed(self) -> Duration {
         match self {
             Self::Desk(t) | Self::Guitar(t) => t,
-            Self::Music { elapsed, .. } => elapsed,
+            Self::Music { elapsed, .. }
+            | Self::Juice { elapsed, .. }
+            | Self::WindowSeat { elapsed, .. } => elapsed,
         }
     }
 }
@@ -295,6 +316,8 @@ impl OverlaySettings {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ModelSettings {
     pub mirror: bool,
+    pub mutsumi_stage_outfit: bool,
+    pub mutsumi_auto_sit: bool,
     /// Reverse the pointer's X/Z parameters together; the Y axis is separate.
     pub mirror_pointer_tracking_horizontal: bool,
     /// Reverse the pointer's Y parameter on its own.

@@ -325,6 +325,7 @@ impl SystemMenu {
         &self,
         window: &impl HasWindowHandle,
         supports_daydream: bool,
+        outfit: Option<bool>,
     ) -> Result<(), SystemMenuError> {
         let handle = window
             .window_handle()
@@ -337,6 +338,7 @@ impl SystemMenu {
             handle,
             &self.presentation,
             supports_daydream,
+            outfit,
             self.sender.clone(),
         ) {
             Ok(menu) => {

@@ -5,6 +5,8 @@ use super::*;
 
 pub(in crate::rendering) struct WalkRig {
     profile: Option<profile::Profile>,
+    stage: Option<daydream::Stage>,
+    dressed: bool,
     daydream: Option<daydream::Daydream>,
     legs: DrawableId,
     torso: DrawableId,
@@ -19,6 +21,10 @@ pub(in crate::rendering) struct WalkRig {
 }
 
 impl WalkRig {
+    pub(in crate::rendering) fn supports_outfit(&self) -> bool {
+        self.stage.is_some()
+    }
+
     pub(in crate::rendering) fn supports_daydream(&self) -> bool {
         self.daydream.is_some()
     }
@@ -27,6 +33,7 @@ impl WalkRig {
         model: &Live2dModel,
         snapshot: &mut RenderSnapshot,
         resources: &mut Arc<bongocat_render::RenderResources>,
+        dressed: bool,
     ) -> Option<Self> {
         // The joint coordinates below belong to this centered 2048 px export.
         // Refuse other layouts and joined legs, even when names happen to match.
@@ -85,12 +92,23 @@ impl WalkRig {
             .collect::<Option<_>>()?,
             right_leg,
             walking: false,
+            stage: None,
+            dressed,
             daydream: daydream::Daydream::bind(model, snapshot),
             profile: profile::Profile::prepare(snapshot, resources),
         };
         soften_uniform(snapshot, torso);
         if let Some(daydream) = &mut rig.daydream {
             daydream.prepare(snapshot);
+            rig.stage = daydream::Stage::prepare(model, snapshot, resources, daydream);
+            if let Some(stage) = &rig.stage {
+                stage.append(
+                    snapshot,
+                    dressed.then(|| stage.anchor(snapshot)),
+                    None,
+                    None,
+                );
+            }
         }
         Some(rig)
     }
@@ -100,8 +118,26 @@ impl WalkRig {
         snapshot: &mut RenderSnapshot,
         pose: Option<&Pose>,
         rest: Option<IdlePose>,
+        dressed: bool,
     ) {
+        let anchor = self
+            .stage
+            .as_ref()
+            .filter(|_| dressed)
+            .map(|stage| stage.anchor(snapshot));
+        if self.dressed != dressed {
+            self.walking = true;
+            self.dressed = dressed;
+        }
         soften_uniform(snapshot, self.torso);
+        let (seated, rest) = match rest {
+            Some(IdlePose::WindowSeat { elapsed, music }) => (
+                Some(elapsed.as_secs_f32()),
+                music.map(|(elapsed, blend)| IdlePose::Music { elapsed, blend }),
+            ),
+            Some(IdlePose::Juice { seat, .. }) => (seat.map(|t| t.as_secs_f32()), rest),
+            _ => (None, rest),
+        };
         if let Some(daydream) = &self.daydream
             && let Some(t) = rest
         {
@@ -125,6 +161,34 @@ impl WalkRig {
         if let Some(daydream) = &self.daydream {
             daydream.append(snapshot, rest);
         }
+        if let Some(stage) = &self.stage {
+            stage.append(snapshot, anchor, pose, rest);
+        }
+        if let Some(time) = seated {
+            self.walking = true;
+            for mesh in &mut snapshot.drawables {
+                if !mesh.visible {
+                    continue;
+                }
+                mesh.dynamic_flags.vertex_positions_changed = true;
+                let id = mesh.id;
+                for v in &mut mesh.vertices {
+                    let [mut x, mut y] = v.position;
+                    if id == self.legs {
+                        [x, y] = seated_leg([x, y], x.signum(), time);
+                    } else if id == self.skirt {
+                        [x, y] = seated_skirt([x, y]);
+                    } else if rest.is_none() && (id == self.left_arm || id == self.right_arm) {
+                        [x, y] = seated_arm([x, y], if id == self.left_arm { -1. } else { 1. });
+                    } else if let Some(stage) = &self.stage
+                        && dressed
+                    {
+                        [x, y] = stage.seated_point(id, [x, y], time, rest.is_some());
+                    }
+                    v.position = [x, y];
+                }
+            }
+        }
     }
 
     fn apply_front(&mut self, snapshot: &mut RenderSnapshot, pose: Option<&Pose>) {
@@ -138,19 +202,15 @@ impl WalkRig {
             mesh.dynamic_flags.vertex_positions_changed = true;
             let Some(p) = pose else { continue };
             // Gather the arms and feet and lead the turn with the gaze.
-            let turn = if self.profile.is_some() { p.turn } else { 0.0 };
+            let turn = if self.profile.is_some() || (self.dressed && self.stage.is_some()) {
+                p.turn
+            } else {
+                0.0
+            };
             let facing = turn * p.look.signum();
             if mesh.id == self.legs {
                 for (v, &right) in mesh.vertices.iter_mut().zip(&self.right_leg) {
-                    let foot = if right { &p.right } else { &p.left };
-                    // Blend from the hip under the skirt to the ankle. Below
-                    // the ankle, translate the entire shoe without stretching.
-                    let weight = ((-v.position[1] - 0.23) / 0.17).clamp(0.0, 1.0);
-                    let bend = 4.0 * weight * (1.0 - weight) * foot.lift;
-                    v.position[0] +=
-                        p.sway * (1.0 - weight) + foot.x * weight + p.look * bend * 0.45;
-                    v.position[0] += if right { -0.03 } else { 0.03 } * turn;
-                    v.position[1] += foot.lift * weight - p.dip * (1.0 - weight);
+                    v.position = p.leg(v.position, right, turn);
                 }
                 continue;
             }
@@ -182,17 +242,63 @@ impl WalkRig {
                     v.position[0] -= 0.028 * p.look * fall * fall;
                     v.position[0] -= 0.064 * facing * fall;
                 } else if mesh.id == self.skirt {
-                    let hem = ((-y - 0.09) / 0.17).clamp(0.0, 1.0);
-                    v.position[0] -= 0.75 * p.sway * hem;
-                    let side = (0.5 + 4.0 * x).clamp(0.0, 1.0);
-                    v.position[1] +=
-                        0.35 * hem * (p.left.lift * (1.0 - side) + p.right.lift * side);
+                    v.position = p.skirt(v.position);
                 }
                 v.position[0] *= 1.0 - 0.14 * turn;
                 v.position[0] += p.sway;
                 v.position[1] -= p.dip;
             }
         }
+    }
+}
+
+// The folded thigh is hidden by the flared hem. Keep each shoe rigid
+// while the shins swing out of phase about the two knees.
+pub(super) fn seated_leg([x, y]: [f32; 2], side: f32, time: f32) -> [f32; 2] {
+    let swing = (time * 2.85).sin() * side;
+    let bend = ((-y - 0.18) / 0.22).clamp(0., 1.);
+    let reach = ((-y - 0.15) / 0.11).clamp(0., 1.);
+    [
+        x + side * (-0.005 + 0.013 * bend) + swing * 0.009 * bend,
+        y + 0.057 * reach + (0.022 + swing * 0.021) * bend,
+    ]
+}
+
+pub(super) fn seated_skirt([x, y]: [f32; 2]) -> [f32; 2] {
+    let hem = ((-y - 0.105) / 0.16).clamp(0., 1.);
+    [
+        x * (1. + hem * 0.15),
+        y + hem * (0.051 + 0.015 * (x / 0.14).powi(2)),
+    ]
+}
+
+pub(super) fn seated_arm([x, y]: [f32; 2], side: f32) -> [f32; 2] {
+    let reach = ((0.035 - y) / 0.19).clamp(0., 1.);
+    [
+        x + side * reach * 0.007,
+        y - reach * 0.033 + (-y - 0.122).max(0.) * 0.37,
+    ]
+}
+
+impl Pose {
+    // Blend under the skirt, then translate the whole shoe with the ankle.
+    pub(super) fn leg(&self, [mut x, mut y]: [f32; 2], right: bool, turn: f32) -> [f32; 2] {
+        let foot = if right { &self.right } else { &self.left };
+        let weight = ((-y - 0.23) / 0.17).clamp(0.0, 1.0);
+        let bend = 4.0 * weight * (1.0 - weight) * foot.lift;
+        x += self.sway * (1.0 - weight) + foot.x * weight + self.look * bend * 0.45;
+        x += if right { -0.03 } else { 0.03 } * turn;
+        y += foot.lift * weight - self.dip * (1.0 - weight);
+        [x, y]
+    }
+
+    pub(super) fn skirt(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let hem = ((-y - 0.09) / 0.17).clamp(0.0, 1.0);
+        let side = (0.5 + 4.0 * x).clamp(0.0, 1.0);
+        [
+            x - 0.75 * self.sway * hem,
+            y + 0.35 * hem * (self.left.lift * (1.0 - side) + self.right.lift * side),
+        ]
     }
 }
 

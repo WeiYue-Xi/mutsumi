@@ -136,7 +136,16 @@ impl RuntimeRenderer {
             self.walk
                 .sample(active.model_generation, self.model_settings.mirror)
         });
-        let daydreaming = rest.is_some();
+        let daydreaming = matches!(
+            rest,
+            Some(
+                crate::IdlePose::Music { .. }
+                    | crate::IdlePose::WindowSeat { music: Some(_), .. }
+                    | crate::IdlePose::Desk(_)
+                    | crate::IdlePose::Juice { .. }
+                    | crate::IdlePose::Guitar(_)
+            )
+        );
         apply_model_input(
             &mut active.model,
             input,
@@ -157,7 +166,12 @@ impl RuntimeRenderer {
         snapshot.active_keys = resolve_key_overlays(&active.resources, input.key_presses);
         snapshot.mirror_horizontal = self.model_settings.mirror;
         if let Some(rig) = &mut active.walk_rig {
-            rig.apply(&mut snapshot, pose.as_ref(), rest);
+            rig.apply(
+                &mut snapshot,
+                pose.as_ref(),
+                rest,
+                self.model_settings.mutsumi_stage_outfit,
+            );
         }
         self.producer
             .publish(RenderFrame {

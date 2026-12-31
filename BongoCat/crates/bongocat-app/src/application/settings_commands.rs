@@ -434,6 +434,8 @@ impl Application {
     ) -> Result<RuntimeSnapshot, ApplicationError> {
         let mut next_config = self.config.clone();
         next_config.model.mirror = settings.mirror;
+        next_config.model.mutsumi_stage_outfit = settings.mutsumi_stage_outfit;
+        next_config.model.mutsumi_auto_sit = settings.mutsumi_auto_sit;
         next_config.model.mirror_pointer_tracking_horizontal =
             settings.mirror_pointer_tracking_horizontal;
         next_config.model.mirror_pointer_tracking_vertical =

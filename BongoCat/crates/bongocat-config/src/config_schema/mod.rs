@@ -101,6 +101,8 @@ impl Default for NativeConfig {
                 imported_models: Vec::new(),
                 built_in_models: Vec::new(),
                 mirror: false,
+                mutsumi_stage_outfit: false,
+                mutsumi_auto_sit: true,
                 mirror_pointer_tracking_horizontal: false,
                 mirror_pointer_tracking_vertical: false,
                 play_motion_audio: false,

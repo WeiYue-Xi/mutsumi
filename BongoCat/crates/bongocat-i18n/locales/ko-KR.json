@@ -35,14 +35,17 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "의상",
+      "auto_sit": "자동 앉기",
       "guitar": "기타",
       "desk": "쉬기",
+      "juice": "주스",
       "right": "오른쪽",
       "roam": "산책",
       "pin": "맨 위",
       "hide": "숨기기",
       "settings": "설정",
-      "more": "더 보기"
+      "quit": "종료"
     },
     "title": "BongoCat",
     "walk_right": "오른쪽으로 걷기",

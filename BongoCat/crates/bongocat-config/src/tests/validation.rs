@@ -3,6 +3,28 @@
 use super::*;
 
 #[test]
+fn stage_outfit_preserves_existing_v1_configurations() {
+    let mut old = serde_json::to_value(NativeConfig::default()).unwrap();
+    old["model"]
+        .as_object_mut()
+        .unwrap()
+        .remove("mutsumi_stage_outfit");
+    let read = |value: &serde_json::Value| parse_config(&serde_json::to_vec(value).unwrap());
+    assert!(!read(&old).unwrap().0.model.mutsumi_stage_outfit);
+    old["model"]
+        .as_object_mut()
+        .unwrap()
+        .remove("mutsumi_auto_sit");
+    assert!(read(&old).unwrap().0.model.mutsumi_auto_sit);
+    old["model"]["mutsumi_auto_sit"] = serde_json::json!(false);
+    assert!(!read(&old).unwrap().0.model.mutsumi_auto_sit);
+    old["model"]["mutsumi_stage_outfit"] = serde_json::json!(true);
+    assert!(read(&old).unwrap().0.model.mutsumi_stage_outfit);
+    old["model"]["mutsumi_stage_outfit"] = serde_json::json!("yes");
+    assert!(read(&old).is_err());
+}
+
+#[test]
 fn auto_walk_is_opt_in_for_existing_configurations() {
     let mut old = serde_json::to_value(NativeConfig::default()).unwrap();
     old["overlay"].as_object_mut().unwrap().remove("auto_walk");

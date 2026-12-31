@@ -211,6 +211,14 @@ impl ProductOverlaySession {
     }
 
     #[cfg(target_os = "windows")]
+    pub fn stage_outfit(&self) -> Option<bool> {
+        let client = &self.inner.runtime_client;
+        client
+            .supports_outfit(self.model_generation())
+            .then(|| client.snapshot().model_settings.mutsumi_stage_outfit)
+    }
+
+    #[cfg(target_os = "windows")]
     pub fn supports_daydream(&self) -> bool {
         !self.window_mode_is_active()
             && self
@@ -220,15 +228,14 @@ impl ProductOverlaySession {
     }
 
     #[cfg(target_os = "windows")]
-    pub fn play_daydream(&mut self, guitar: bool) {
+    pub fn play_daydream(&mut self, action: crate::PetAction) {
         if self.supports_daydream() {
-            self.inner.walk.stop(&self.inner.runtime_client);
-            self.inner
-                .overlay
-                .window
-                ._state
-                .daydream
-                .play_now(self.inner.session_started.elapsed(), guitar);
+            self.inner.walk.play_now(
+                &self.inner.runtime_client,
+                &mut self.inner.overlay.window._state.daydream,
+                self.inner.session_started.elapsed(),
+                action,
+            );
         }
     }
 

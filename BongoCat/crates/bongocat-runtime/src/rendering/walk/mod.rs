@@ -19,6 +19,7 @@ pub(crate) struct WalkInput(Arc<Mutex<Slot>>);
 #[derive(Default)]
 struct Slot {
     rig: Option<u64>,
+    outfit: bool,
     trip: Option<WalkSample>,
     rest: Option<IdlePose>,
 }
@@ -30,11 +31,17 @@ impl WalkInput {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(super) fn bind(&self, rig: Option<u64>) {
+    pub(super) fn bind(&self, rig: Option<u64>, outfit: bool) {
         *self.lock() = Slot {
             rig,
+            outfit,
             ..Default::default()
         };
+    }
+
+    pub(crate) fn supports_outfit(&self, generation: u64) -> bool {
+        let slot = self.lock();
+        slot.outfit && slot.rig == Some(generation)
     }
 
     pub(crate) fn supports_daydream(&self, generation: u64) -> bool {
@@ -47,7 +54,8 @@ impl WalkInput {
             return false;
         }
         slot.rest = pose.filter(|p| {
-            matches!(p, IdlePose::Music { .. }) || p.elapsed() < crate::DAYDREAM_DURATION
+            matches!(p, IdlePose::Music { .. } | IdlePose::WindowSeat { .. })
+                || p.elapsed() < crate::DAYDREAM_DURATION
         });
         if slot.rest.is_some() {
             slot.trip = None;

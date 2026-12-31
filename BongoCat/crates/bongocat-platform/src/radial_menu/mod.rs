@@ -23,7 +23,7 @@ struct Item {
     active: bool,
 }
 
-fn items(p: &SystemMenuPresentation, poses: bool) -> Vec<Item> {
+fn items(p: &SystemMenuPresentation, poses: bool, outfit: Option<bool>) -> Vec<Item> {
     let l = &p.radial;
     let mut buttons = Vec::new();
     let mut push = |action, label: &String, active| {
@@ -37,12 +37,19 @@ fn items(p: &SystemMenuPresentation, poses: bool) -> Vec<Item> {
         if poses {
             push(Action::PlayGuitar, &l.guitar, false);
             push(Action::RestAtDesk, &l.desk, false);
+            push(Action::DrinkJuice, &l.juice, false);
+        }
+        if let Some(active) = outfit {
+            push(Action::ToggleOutfit, &l.outfit, active);
+        }
+        if poses {
+            push(Action::ToggleAutoSit, &l.auto_sit, p.auto_sit_enabled);
         }
         push(Action::WalkRight, &l.right, false);
         push(Action::ToggleAutoWalk, &l.roam, p.auto_walk_enabled);
     }
     push(Action::OpenSettings, &l.settings, false);
-    push(Action::OpenFullMenu, &l.more, false);
+    push(Action::Quit, &l.quit, false);
     push(Action::ToggleOverlayVisibility, &l.hide, false);
     push(Action::ToggleAlwaysOnTop, &l.pin, p.always_on_top_enabled);
     buttons
@@ -58,10 +65,10 @@ struct Layout {
 impl Layout {
     fn fit(pet: RECT, work: RECT, dpi: u32) -> Self {
         let span = (work.right - work.left).min(work.bottom - work.top);
-        let scale = (dpi.max(96) as f32 / 96.).min(span as f32 / 352.);
+        let scale = (dpi.max(96) as f32 / 96.).min(span as f32 / 432.);
         let size = (pet.right - pet.left).min(pet.bottom - pet.top) as f32;
         let radius = (size * 0.46 + 34. * scale)
-            .clamp(126. * scale, 204. * scale)
+            .clamp(166. * scale, 204. * scale)
             .min(span as f32 / 2. - 50. * scale);
         let side = ((radius + 50. * scale).ceil() as i32 * 2).min(span);
         let origin = POINT {
@@ -145,6 +152,7 @@ impl RadialMenu {
         handle: Win32WindowHandle,
         presentation: &SystemMenuPresentation,
         poses: bool,
+        outfit: Option<bool>,
         sender: Sender<Action>,
     ) -> Result<Self> {
         let owner = HWND(handle.hwnd.get() as *mut _);
@@ -197,7 +205,7 @@ impl RadialMenu {
                 hwnd,
                 state: Box::new(State {
                     layout,
-                    buttons: items(presentation, poses),
+                    buttons: items(presentation, poses, outfit),
                     sender,
                     started: Instant::now(),
                     progress: Cell::new(0.),

@@ -11,15 +11,19 @@ fn presentation() -> SystemMenuPresentation {
         walk_right: String::new(),
         walk_right_available: true,
         auto_walk_enabled: true,
+        auto_sit_enabled: true,
         radial: RadialLabels {
+            outfit: "换装".into(),
+            auto_sit: "自动坐窗沿".into(),
             guitar: "弹吉他".into(),
             desk: "趴桌".into(),
+            juice: "喝果汁".into(),
             right: "向右走".into(),
             roam: "自主散步".into(),
             pin: "置顶".into(),
             hide: "隐藏".into(),
             settings: "设置".into(),
-            more: "更多".into(),
+            quit: "退出".into(),
         },
         hide_overlay: String::new(),
         click_through: String::new(),
@@ -55,7 +59,7 @@ fn fixture(dpi: u32) -> (State, Receiver<Action>) {
     (
         State {
             layout,
-            buttons: items(&presentation(), true),
+            buttons: items(&presentation(), true, Some(false)),
             sender,
             started: Instant::now(),
             progress: Cell::new(1.),
@@ -71,20 +75,34 @@ fn fixture(dpi: u32) -> (State, Receiver<Action>) {
 #[test]
 fn available_actions_follow_model_and_window_mode() {
     let mut p = presentation();
-    let all = items(&p, true);
-    assert_eq!(all.len(), 8);
+    let all = items(&p, true, Some(false));
+    assert_eq!(all.len(), 11);
+    assert_eq!(all[2].action, Action::DrinkJuice);
+    assert_eq!(all[2].label, "喝果汁");
+    assert_eq!(all[8].action, Action::Quit);
+    assert_eq!(all[8].label, "退出");
+    assert_eq!(items(&p, true, None).len(), 10);
+    assert!(
+        items(&p, true, Some(true))
+            .iter()
+            .any(|item| item.action == Action::ToggleOutfit && item.active)
+    );
     assert_eq!(
         all.iter()
             .filter(|b| b.active)
             .map(|b| b.action)
             .collect::<Vec<_>>(),
-        [Action::ToggleAutoWalk, Action::ToggleAlwaysOnTop]
+        [
+            Action::ToggleAutoSit,
+            Action::ToggleAutoWalk,
+            Action::ToggleAlwaysOnTop
+        ]
     );
-    let basic = items(&p, false);
+    let basic = items(&p, false, None);
     assert_eq!(basic.len(), 6);
     assert_eq!(basic[0].action, Action::WalkRight);
     p.walk_right_available = false;
-    assert_eq!(items(&p, true).len(), 4);
+    assert_eq!(items(&p, true, Some(true)).len(), 4);
 }
 
 #[test]
@@ -116,9 +134,9 @@ fn circles_fit_negative_monitors_and_have_separate_hit_targets() {
                 assert_eq!(s.hit(c, c), None);
                 for progress in [0., 1.] {
                     s.progress.set(progress);
-                    for i in 0..8 {
-                        let (x, y) = l.point(i, 8, progress);
-                        let (nx, ny) = l.point((i + 1) % 8, 8, progress);
+                    for i in 0..11 {
+                        let (x, y) = l.point(i, 11, progress);
+                        let (nx, ny) = l.point((i + 1) % 11, 11, progress);
                         assert!((x - nx).hypot(y - ny) > 76. * l.scale);
                         assert_eq!(s.hit(x, y), Some(i));
                     }
@@ -136,8 +154,8 @@ fn layered_surface_has_a_clear_center_and_opaque_actions() {
     let pixels = paint::preview(&s);
     let alpha = |x: u32, y: u32| pixels[((y * side + x) * 4 + 3) as usize];
     assert_eq!(alpha(side / 2, side / 2), 0);
-    for i in 0..8 {
-        let (x, y) = s.layout.point(i, 8, 1.);
+    for i in 0..11 {
+        let (x, y) = s.layout.point(i, 11, 1.);
         assert_eq!(alpha(x as u32, y as u32), 255);
     }
     if let Some(path) = std::env::var_os("BONGOCAT_RADIAL_PREVIEW") {
@@ -147,8 +165,18 @@ fn layered_surface_has_a_clear_center_and_opaque_actions() {
 
 #[test]
 fn hidden_window_dispatches_a_single_action_and_releases_state() {
+    for (index, expected) in [
+        (0, Action::PlayGuitar),
+        (2, Action::DrinkJuice),
+        (8, Action::Quit),
+    ] {
+        check_click(index, expected);
+    }
+}
+
+fn check_click(index: usize, expected: Action) {
     let (s, rx) = fixture(96);
-    let (x, y) = s.layout.point(0, 8, 1.);
+    let (x, y) = s.layout.point(index, 11, 1.);
     let pos = LPARAM(((y as isize) << 16) | x as isize);
     // SAFETY: a private, hidden window owned and destroyed on the test thread.
     unsafe {
@@ -189,7 +217,7 @@ fn hidden_window_dispatches_a_single_action_and_releases_state() {
             SendMessageW(hwnd, msg, None, Some(pos));
         }
         assert!(menu.closed());
-        assert_eq!(rx.try_recv(), Ok(Action::PlayGuitar));
+        assert_eq!(rx.try_recv(), Ok(expected));
         assert!(rx.try_recv().is_err());
         drop(menu);
         assert!(!IsWindow(Some(hwnd)).as_bool());
@@ -218,9 +246,10 @@ fn owned_popup_releases_capture_on_escape_click_and_owner_shutdown() {
         )
         .unwrap();
         let handle = Win32WindowHandle::new(std::num::NonZeroIsize::new(owner.0 as isize).unwrap());
-        for n in 0..4 {
+        for n in 0..5 {
             let (sender, rx) = channel();
-            let menu = RadialMenu::open(handle, &presentation(), true, sender).unwrap();
+            let menu =
+                RadialMenu::open(handle, &presentation(), true, Some(false), sender).unwrap();
             let hwnd = menu.hwnd;
             assert_eq!(GetCapture(), hwnd);
             assert_eq!(GetWindow(hwnd, GW_OWNER).unwrap(), owner);
@@ -238,6 +267,13 @@ fn owned_popup_releases_capture_on_escape_click_and_owner_shutdown() {
                     assert_eq!(rx.try_recv(), Ok(Action::RestAtDesk));
                 }
                 2 => {
+                    for _ in 0..4 {
+                        key(VK_RIGHT);
+                    }
+                    key(VK_RETURN);
+                    assert_eq!(rx.try_recv(), Ok(Action::ToggleOutfit));
+                }
+                3 => {
                     SendMessageW(hwnd, WM_LBUTTONDOWN, None, None);
                 }
                 _ => {

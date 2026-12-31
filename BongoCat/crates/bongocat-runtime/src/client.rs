@@ -21,6 +21,12 @@ pub struct RuntimeClient {
 }
 
 impl RuntimeClient {
+    pub fn supports_outfit(&self, generation: u64) -> bool {
+        self.walk
+            .as_ref()
+            .is_some_and(|input| input.supports_outfit(generation))
+    }
+
     pub fn supports_daydream(&self, generation: u64) -> bool {
         self.walk
             .as_ref()

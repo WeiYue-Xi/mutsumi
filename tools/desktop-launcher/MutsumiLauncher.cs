@@ -7,9 +7,13 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("若叶睦桌宠")]
 [assembly: AssemblyProduct("若叶睦桌宠")]
+[assembly: AssemblyVersion(MutsumiLauncher.Version)]
+[assembly: AssemblyFileVersion(MutsumiLauncher.Version)]
+[assembly: AssemblyInformationalVersion(MutsumiLauncher.Version)]
 
 internal static class MutsumiLauncher
 {
+    internal const string Version = "2.4.1";
     private const string Target = @"E:\Desktop-Pet\BongoCat\target\debug\bongocat-app.exe";
 
     [STAThread]

@@ -6,7 +6,10 @@ use std::time::Duration;
 
 mod guitar;
 mod hands;
+mod juice;
 mod props;
+mod stage;
+pub(super) use stage::Stage;
 
 pub(super) struct Daydream {
     texture: TextureId,
@@ -17,6 +20,7 @@ pub(super) struct Daydream {
     mouth: DrawableId,
     art: Vec<DrawableSnapshot>,
     instrument: Vec<DrawableSnapshot>,
+    drink: Vec<DrawableSnapshot>,
     hands: hands::Hands,
 }
 
@@ -83,6 +87,7 @@ impl Daydream {
             mouth: model.drawable_id("mouth")?,
             art: Vec::new(),
             instrument: Vec::new(),
+            drink: Vec::new(),
             hands: hands::Hands::bind(model, snapshot)?,
         })
     }
@@ -90,8 +95,12 @@ impl Daydream {
     pub(super) fn prepare(&mut self, snapshot: &mut RenderSnapshot) {
         self.art = props::build(snapshot.drawables.len(), self.texture);
         self.instrument = guitar::build(snapshot.drawables.len() + self.art.len(), self.texture);
-        self.hands.prepare(
+        self.drink = juice::build(
             snapshot.drawables.len() + self.art.len() + self.instrument.len(),
+            self.texture,
+        );
+        self.hands.prepare(
+            snapshot.drawables.len() + self.art.len() + self.instrument.len() + self.drink.len(),
             self.texture,
         );
         self.append(snapshot, None);
@@ -106,7 +115,14 @@ impl Daydream {
         if let Some(guitar) = &playing {
             guitar.place(&mut snapshot.drawables[split..]);
         }
-        self.hands.append(snapshot, rest, playing.as_ref());
+        let glass = snapshot.drawables.len();
+        snapshot.drawables.extend_from_slice(&self.drink);
+        let sip = rest.and_then(juice::Sip::from_pose);
+        if let Some(sip) = &sip {
+            sip.place(&mut snapshot.drawables[glass..]);
+        }
+        self.hands
+            .append(snapshot, rest, playing.as_ref(), sip.as_ref());
         let Some(IdlePose::Desk(t)) = rest else {
             return;
         };
@@ -149,8 +165,14 @@ impl Daydream {
     ) {
         let lean = Lean::at(pose.elapsed());
         let playing = guitar::Playing::for_pose(pose);
-        let w = playing.as_ref().map_or(lean.weight, |guitar| guitar.weight);
-        let closed = smooth((w / 0.75).min(1.0));
+        let sip = juice::Sip::from_pose(pose);
+        let w = sip.as_ref().map_or_else(
+            || playing.as_ref().map_or(lean.weight, |g| g.weight),
+            |s| s.weight,
+        );
+        let closed = sip
+            .as_ref()
+            .map_or_else(|| smooth((w / 0.75).min(1.0)), |s| s.blink);
         for part in &mut snapshot.drawables {
             part.dynamic_flags.vertex_positions_changed = true;
             let id = part.id;
@@ -162,7 +184,7 @@ impl Daydream {
                 part.dynamic_flags.opacity_changed = true;
                 part.dynamic_flags.visibility_changed = true;
             }
-            if self.lower.contains(&id) && playing.is_none() {
+            if self.lower.contains(&id) && matches!(pose, IdlePose::Desk(_)) {
                 // Sink behind the desk, keeping the skirt attached at the
                 // waist without flattening the legs across the entire descent.
                 part.opacity *= smooth(((1.0 - w) * 5.0).min(1.0));
@@ -185,12 +207,16 @@ impl Daydream {
                     part.dynamic_flags.visibility_changed = true;
                 } else {
                     for v in &mut part.vertices {
-                        v.position = arm_position(v.position, side, w, playing.as_ref());
+                        v.position = if let Some(s) = &sip {
+                            s.arm(v.position, side)
+                        } else {
+                            arm_position(v.position, side, w, playing.as_ref())
+                        };
                     }
                 }
                 continue;
             }
-            if playing.is_some() && self.lower.contains(&id) {
+            if self.lower.contains(&id) {
                 if id == self.lower[2] {
                     part.opacity *= 1.0 - w;
                     part.visible &= w < 1.0;
@@ -208,7 +234,16 @@ impl Daydream {
                     y += (goal - y) * closed;
                     v.position[1] = y;
                 }
-                let target = if let Some(guitar) = &playing {
+                let target = if let Some(s) = &sip {
+                    if id == self.mouth {
+                        x *= 1. - 0.58 * s.lift;
+                    }
+                    if self.torso.contains(&id) {
+                        [x, y]
+                    } else {
+                        s.head(x, y)
+                    }
+                } else if let Some(guitar) = &playing {
                     if self.torso.contains(&id) {
                         [x, y]
                     } else {
@@ -324,8 +359,9 @@ mod tests {
         assert_eq!(weight(300), 0.0);
         assert!(weight(400) > 0.0 && weight(400) < 1.0);
         assert_eq!(weight(600), 1.0);
-        assert_eq!(weight(4400), 1.0);
-        assert_eq!(weight(4700), 0.0);
+        assert_eq!(weight(5000), 1.0);
+        assert_eq!(weight(9400), 1.0);
+        assert_eq!(weight(9700), 0.0);
         let layers = props::build(0, TextureId::new(0));
         let letters = layers.last().unwrap();
         assert_eq!(letters.render_order, props::LETTERS);
@@ -342,11 +378,12 @@ mod tests {
     }
 
     #[test]
-    fn follows_the_three_recorded_tilts_and_eases_in_and_out() {
+    fn repeats_the_recorded_tilts_and_eases_in_and_out() {
         let lean = |ms| Lean::at(Duration::from_millis(ms));
         assert_eq!(lean(0).weight, 0.0);
-        assert_eq!(lean(5000).weight, 0.0);
-        for ms in [967, 2333, 3700] {
+        assert_eq!(lean(5000).weight, 1.0);
+        assert_eq!(lean(10_000).weight, 0.0);
+        for ms in [967, 2333, 3700, 5067, 6433, 7800, 9167] {
             let peak = lean(ms);
             assert_eq!(peak.weight, 1.0);
             assert!(peak.sin < lean(ms - 400).sin - 0.08);

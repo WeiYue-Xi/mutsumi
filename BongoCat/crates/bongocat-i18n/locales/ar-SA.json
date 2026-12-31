@@ -35,14 +35,17 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "الزي",
+      "auto_sit": "جلوس",
       "guitar": "غيتار",
       "desk": "راحة",
+      "juice": "عصير",
       "right": "يمينًا",
       "roam": "تجوّل",
       "pin": "تثبيت",
       "hide": "إخفاء",
       "settings": "إعدادات",
-      "more": "المزيد"
+      "quit": "خروج"
     },
     "title": "BongoCat",
     "walk_right": "المشي إلى اليمين",

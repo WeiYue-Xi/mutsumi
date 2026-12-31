@@ -352,7 +352,7 @@ impl Renderer {
             .map_err(windows_error("prepare D3D11 model resources"))?;
             let previous = std::mem::replace(&mut self.model, candidate);
             if self.window_background_color.is_some()
-                && let Err(error) = self.draw_capturing(true)
+                && let Err(error) = self.draw_capturing(true, 1.0)
             {
                 self.model = previous;
                 return Err(error);
@@ -394,11 +394,11 @@ impl Renderer {
         Ok(info.CurrentUsage)
     }
 
-    pub(crate) fn draw(&self, verify: bool) -> Result<(), OverlayError> {
+    pub(crate) fn draw(&self, verify: bool, scale: f32) -> Result<(), OverlayError> {
         self.assert_owner_thread();
         // SAFETY: every interface belongs to this renderer and current thread;
         // all bound buffers/textures outlive the synchronous immediate context.
-        unsafe { self.draw_inner(verify, false) }
+        unsafe { self.draw_inner(verify, false, scale) }
             .map(|_| ())
             .map_err(|error| {
                 if error.code() == DXGI_STATUS_OCCLUDED {
@@ -417,12 +417,16 @@ impl Renderer {
     /// also what keeps the capture off the drivers' occlusion rules — a hidden
     /// composition swap chain can report DXGI_STATUS_OCCLUDED on Present, which is a
     /// property of the capture window rather than of the model being captured.
-    pub(crate) fn draw_capturing(&self, verify: bool) -> Result<CapturedFrame, OverlayError> {
+    pub(crate) fn draw_capturing(
+        &self,
+        verify: bool,
+        scale: f32,
+    ) -> Result<CapturedFrame, OverlayError> {
         self.assert_owner_thread();
         // SAFETY: every interface belongs to this renderer and current thread, and
         // the readback maps the staging texture copied from this renderer's own back
         // buffer.
-        unsafe { self.draw_inner(verify, true) }
+        unsafe { self.draw_inner(verify, true, scale) }
             .map_err(windows_error("capture D3D11 model frame"))?
             .ok_or_else(|| OverlayError::new("captured D3D11 frame was not read back"))
     }
@@ -431,6 +435,7 @@ impl Renderer {
         &self,
         verify: bool,
         capture: bool,
+        scale: f32,
     ) -> WindowsResult<Option<CapturedFrame>> {
         let viewport = D3D11_VIEWPORT {
             TopLeftX: 0.0,
@@ -455,12 +460,18 @@ impl Renderer {
             self.context
                 .PSSetSamplers(0, Some(&[Some(self.pipelines.sampler.clone())]));
         }
-        let scale_offset = model_transform(
+        let mut scale_offset = model_transform(
             self.model.bounds,
             self.width as f32,
             self.height as f32,
             self.model.mirror_horizontal,
         );
+        // Scale around top center (0, 1) in clip space. Masks and the hit
+        // region follow the same pixels without resizing the swap chain.
+        if scale != 1.0 {
+            scale_offset = scale_offset.map(|v| v * scale);
+            scale_offset[3] += 1.0 - scale;
+        }
         for mesh in &self.model.meshes {
             let Some(mask_target) = &mesh.mask_target else {
                 continue;
@@ -706,7 +717,8 @@ impl Renderer {
                 self.context.DrawIndexed(6, 0, 0);
             }
         }
-        if verify || capture {
+        // Pet windows also use the presented alpha channel for native hit testing.
+        if verify || capture || self.composition.is_some() {
             unsafe {
                 self.context
                     .CopyResource(&targets.staging_texture, &targets.back_buffer);

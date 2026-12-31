@@ -35,14 +35,17 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "換裝",
+      "auto_sit": "自動坐窗沿",
       "guitar": "彈吉他",
       "desk": "趴桌",
+      "juice": "喝果汁",
       "right": "向右走",
       "roam": "自動散步",
       "pin": "置頂",
       "hide": "隱藏",
       "settings": "設定",
-      "more": "更多"
+      "quit": "結束"
     },
     "title": "BongoCat",
     "walk_right": "向右走",

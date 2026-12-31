@@ -65,6 +65,7 @@ impl Step {
 
 pub(super) struct Profile {
     parts: Vec<DrawableSnapshot>,
+    shoulder_y: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -98,6 +99,13 @@ fn sheet(path: &Path, id: TextureId) -> Option<TextureAsset> {
 }
 
 impl Profile {
+    pub(super) fn from_layers(parts: [DrawableSnapshot; 5], shoulder_y: f32) -> Self {
+        Self {
+            parts: parts.into(),
+            shoulder_y,
+        }
+    }
+
     pub(super) fn prepare(
         snapshot: &mut RenderSnapshot,
         resources: &mut Arc<RenderResources>,
@@ -151,7 +159,10 @@ impl Profile {
             }
             parts.push(part);
         }
-        let profile = Self { parts };
+        let profile = Self {
+            parts,
+            shoulder_y: 410.,
+        };
         profile.hide(snapshot);
         Some(profile)
     }
@@ -180,8 +191,11 @@ impl Profile {
                     NearLeg => near.position(x, y),
                     FarLeg => far.position(x, y),
                     NearArm | FarArm => [
-                        805.0 + cos * (x - 805.0) - sin * (y - 410.0),
-                        410.0 + sin * (x - 805.0) + cos * (y - 410.0) + step.bob,
+                        805.0 + cos * (x - 805.0) - sin * (y - self.shoulder_y),
+                        self.shoulder_y
+                            + sin * (x - 805.0)
+                            + cos * (y - self.shoulder_y)
+                            + step.bob,
                     ],
                     Body => {
                         let hair = ((x - 844.0) / 35.0).clamp(0.0, 1.0)

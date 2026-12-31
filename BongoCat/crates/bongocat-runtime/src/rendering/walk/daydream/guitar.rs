@@ -22,11 +22,7 @@ pub(super) struct Playing {
 
 impl Playing {
     pub(super) fn for_pose(pose: IdlePose) -> Option<Self> {
-        let (elapsed, blend) = match pose {
-            IdlePose::Music { elapsed, blend } => (elapsed, blend),
-            IdlePose::Guitar(t) => (t, t.min(crate::DAYDREAM_DURATION.saturating_sub(t))),
-            IdlePose::Desk(_) => return None,
-        };
+        let (elapsed, blend) = pose.guitar_timing()?;
         // Keep the phases small even when music has played for hours.
         let seconds = elapsed.as_secs_f64();
         let beat = ((seconds % 4.) as f32 - 0.40) * TAU * 1.75;

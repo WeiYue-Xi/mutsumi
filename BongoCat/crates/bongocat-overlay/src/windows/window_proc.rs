@@ -7,6 +7,7 @@
 //! because swallowing them is how a window stops closing.
 
 use super::*;
+use windows::Win32::UI::WindowsAndMessaging::{WM_CANCELMODE, WM_LBUTTONUP, WM_NCLBUTTONUP};
 
 pub(crate) fn pump_window_messages() {
     let mut message = MSG::default();
@@ -213,13 +214,18 @@ pub(crate) unsafe extern "system" fn window_proc(
                     y: ((lparam.0 >> 16) as u16 as i16) as i32,
                 };
                 // SAFETY: the point and boxed hit-test state belong to this live HWND.
-                if unsafe { ScreenToClient(hwnd, &mut point) }.as_bool()
-                    && unsafe { &*state }
+                if unsafe { ScreenToClient(hwnd, &mut point) }.as_bool() {
+                    let state = unsafe { &*state };
+                    if state
                         .plugin_targets
                         .interaction_at(point.x as f32, point.y as f32)
                         .is_some()
-                {
-                    return LRESULT(HTCLIENT as isize);
+                    {
+                        return LRESULT(HTCLIENT as isize);
+                    }
+                    if !state.hit_region.contains(point.x, point.y) {
+                        return LRESULT(HTTRANSPARENT as isize);
+                    }
                 }
             }
             if !state.is_null() && unsafe { (*state).window_mode } {
@@ -253,9 +259,11 @@ pub(crate) unsafe extern "system" fn window_proc(
             let delta = (wparam.0 >> 16) as i16;
             if delta != 0
                 && state.drag.is_none()
+                && state.seat_drag.is_none()
                 && state.resize_start_bounds.is_none()
                 && state.last_bounds.is_some_and(|bounds| {
                     pointer_inside_window(bounds, f64::from(x), f64::from(y))
+                        && state.hit_region.contains(x - bounds.x, y - bounds.y)
                 })
                 // SAFETY: read the effective click-through style on the owner thread.
                 && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TRANSPARENT.0 as isize == 0
@@ -371,6 +379,74 @@ pub(crate) unsafe extern "system" fn window_proc(
             // Ordinary windows use user32 movement and resize loops, never the
             // pet's right-button drag or caption-wide hit-test override.
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        // The native caption move loop blocks frame ticks. A seated pet needs
+        // live frames so she can stand up before the mouse button is released.
+        if presses_left_button(message)
+            && state.seat_edge.is_some()
+            && state.drag.is_none()
+            && state.seat_drag.is_none()
+        {
+            // SAFETY: this is the owned borderless popup, so the client point
+            // is also the offset from its top left in physical pixels.
+            let grip = unsafe { message_client_point(hwnd, message, lparam) };
+            state.seat_drag = Some(window_seat::SeatDrag::new(grip));
+            state.dropped = false;
+            // SAFETY: mouse capture belongs to this window on this thread.
+            let _ = unsafe { SetCapture(hwnd) };
+            return LRESULT(0);
+        }
+        if let Some(drag) = &mut state.seat_drag {
+            match message {
+                WM_LBUTTONUP | WM_NCLBUTTONUP => {
+                    let mut point = POINT {
+                        x: i32::from(lparam.0 as i16),
+                        y: i32::from((lparam.0 >> 16) as i16),
+                    };
+                    // SAFETY: client coordinates belong to this popup. A
+                    // nonclient release already carries screen coordinates.
+                    if message == WM_LBUTTONUP
+                        && !unsafe { ClientToScreen(hwnd, &mut point) }.as_bool()
+                    {
+                        point = current_cursor_position();
+                    }
+                    drag.finish(point);
+                    // SAFETY: finish records the exact release before the
+                    // synchronous WM_CAPTURECHANGED notification.
+                    window_seat::release_capture(hwnd);
+                    return LRESULT(0);
+                }
+                WM_CAPTURECHANGED | WM_CANCELMODE => {
+                    drag.finish(current_cursor_position());
+                }
+                WM_MOUSEMOVE | WM_NCMOUSEMOVE | WM_NCLBUTTONDOWN | WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN | WM_NCRBUTTONDOWN | WM_RBUTTONUP | WM_NCRBUTTONUP
+                | WM_CONTEXTMENU => {
+                    return LRESULT(0);
+                }
+                _ => {}
+            }
+        }
+        if message == windows::Win32::UI::WindowsAndMessaging::WM_MOVING {
+            state.moving = true;
+            if let Some(edge) = state.seat_edge
+                && lparam.0 != 0
+            {
+                // SAFETY: WM_MOVING supplies a writable proposed window RECT.
+                // The borderless popup has identical client and window origins.
+                let rect = unsafe { &mut *(lparam.0 as *mut RECT) };
+                let width = (rect.right - rect.left).max(1) as u32;
+                let height = (rect.bottom - rect.top).max(1) as u32;
+                let proposed = OverlayWindowBounds::new(rect.left, rect.top, width, height);
+                if let Some(next) = edge.slide(proposed) {
+                    rect.top = next.y;
+                    rect.bottom = next.y + height as i32;
+                    return LRESULT(1);
+                }
+            }
+        }
+        if message == WM_EXITSIZEMOVE && std::mem::take(&mut state.moving) {
+            state.dropped = true;
         }
         if begins_resize_drag(message) {
             // The base is converted with the window's current DPI rather than

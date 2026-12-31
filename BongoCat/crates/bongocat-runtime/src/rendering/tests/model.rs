@@ -4,6 +4,64 @@ use super::*;
 
 #[test]
 #[ignore = "requires the local Mutsumi model"]
+fn mutsumi_looks_up_without_lifting_her_chin_far_from_the_collar() {
+    let catalog = PresetModelCatalog::open(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../model"),
+        ModelPackageLimits::default(),
+    )
+    .unwrap();
+    let model = catalog.load(&ModelId::parse("Mutsumi").unwrap()).unwrap();
+    let (bootstrap, consumer) = RuntimeRenderer::channel();
+    let mut renderer = RuntimeRenderer::start(bootstrap);
+    let input = |pointer_y| ModelInputSnapshot {
+        pointer_y,
+        ..Default::default()
+    };
+    let token = renderer.prepare(1, &model, input(1.0)).unwrap();
+    assert!(renderer.commit(token));
+    let model = &renderer.active.as_ref().unwrap().model;
+    let face = model.drawable_id("face_base").unwrap();
+    let torso = model.drawable_id("torso").unwrap();
+    let gap = || {
+        let frame = consumer.take_latest().unwrap();
+        let edge = |id, sign: f32| {
+            frame
+                .snapshot
+                .drawables
+                .iter()
+                .find(|d| d.id == id)
+                .unwrap()
+                .vertices
+                .iter()
+                .map(|v| sign * v.position[1])
+                .reduce(f32::min)
+                .unwrap()
+        };
+        // Compare changes in separation, since both meshes have transparent margins.
+        edge(face, 1.0) + edge(torso, -1.0)
+    };
+    let first = gap();
+    let mut sample = |y| {
+        renderer.evaluate(input(y), Duration::ZERO).unwrap();
+        let model = &renderer.active.as_ref().unwrap().model;
+        assert_eq!(
+            model.parameter_value(ProductParameter::EyeBallY).unwrap(),
+            Some(y)
+        );
+        gap()
+    };
+    let neutral = sample(0.0);
+    let half = sample(0.5);
+    let up = sample(1.0);
+    assert!((up - first).abs() < 0.00001);
+    assert!(neutral < half && half < up);
+    // Less than 1% of the model canvas, while retaining the full downward nod.
+    assert!(up - neutral < 0.01);
+    assert!(neutral - sample(-1.0) > 0.018);
+}
+
+#[test]
+#[ignore = "requires the local Mutsumi model"]
 fn mutsumi_follows_the_cursor_with_her_face_and_eyes() {
     use crate::{CursorPosition, CursorSample, CursorViewport, MonotonicMillis};
 
@@ -111,6 +169,8 @@ fn model_settings_control_pointer_tracking_and_render_mirroring() {
     let mut renderer = RuntimeRenderer::start(bootstrap);
     renderer.set_model_settings(ModelSettings {
         mirror: true,
+        mutsumi_stage_outfit: false,
+        mutsumi_auto_sit: false,
         mirror_pointer_tracking_horizontal: true,
         mirror_pointer_tracking_vertical: false,
         ignore_keyboard: false,
@@ -147,6 +207,8 @@ fn model_settings_control_pointer_tracking_and_render_mirroring() {
 
     renderer.set_model_settings(ModelSettings {
         mirror: false,
+        mutsumi_stage_outfit: false,
+        mutsumi_auto_sit: false,
         mirror_pointer_tracking_horizontal: false,
         mirror_pointer_tracking_vertical: false,
         ignore_keyboard: false,
@@ -206,6 +268,8 @@ fn pointer_tracking_flips_each_axis_on_its_own() {
     fn angles(renderer: &mut RuntimeRenderer, horizontal: bool, vertical: bool) -> (f32, f32, f32) {
         renderer.set_model_settings(ModelSettings {
             mirror: false,
+            mutsumi_stage_outfit: false,
+            mutsumi_auto_sit: false,
             mirror_pointer_tracking_horizontal: horizontal,
             mirror_pointer_tracking_vertical: vertical,
             ignore_keyboard: false,

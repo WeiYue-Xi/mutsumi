@@ -35,14 +35,17 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "Đổi đồ",
+      "auto_sit": "Tự ngồi",
       "guitar": "Guitar",
       "desk": "Nghỉ",
+      "juice": "Nước ép",
       "right": "Qua phải",
       "roam": "Đi dạo",
       "pin": "Ghim",
       "hide": "Ẩn",
       "settings": "Cài đặt",
-      "more": "Thêm"
+      "quit": "Thoát"
     },
     "title": "BongoCat",
     "walk_right": "Đi sang phải",

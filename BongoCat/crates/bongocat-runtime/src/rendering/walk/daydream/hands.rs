@@ -23,7 +23,7 @@ enum Grip {
 }
 
 pub(super) struct Hands {
-    sleeves: [[DrawableSnapshot; 2]; 2],
+    pub(super) sleeves: [[DrawableSnapshot; 2]; 2],
     art: Vec<(Grip, f32, DrawableSnapshot)>,
 }
 
@@ -72,11 +72,12 @@ impl Hands {
         snapshot: &mut RenderSnapshot,
         pose: Option<IdlePose>,
         playing: Option<&guitar::Playing>,
+        sip: Option<&juice::Sip>,
     ) {
         let weight = match (pose, playing) {
             (_, Some(g)) => g.weight,
             (Some(IdlePose::Desk(t)), _) => Lean::at(t).weight,
-            _ => 0.,
+            _ => sip.map_or(0., |s| s.weight),
         };
         for (sleeve, side) in self.sleeves.iter().zip([-1., 1.]) {
             for (part, forearm) in sleeve.iter().zip([false, true]) {
@@ -91,7 +92,11 @@ impl Hands {
                         mesh.render_order = HANDS + 8;
                     }
                     for v in &mut mesh.vertices {
-                        v.position = arm_position(v.position, side, weight, playing);
+                        v.position = if let Some(s) = sip {
+                            s.arm(v.position, side)
+                        } else {
+                            arm_position(v.position, side, weight, playing)
+                        };
                     }
                 }
                 snapshot.drawables.push(mesh);
@@ -99,7 +104,7 @@ impl Hands {
         }
         for (grip, side, part) in &self.art {
             let mut mesh = part.clone();
-            if turned(weight) && (*grip == Grip::Desk) == playing.is_none() {
+            if sip.is_none() && turned(weight) && (*grip == Grip::Desk) == playing.is_none() {
                 mesh.visible = true;
                 mesh.dynamic_flags.vertex_positions_changed = true;
                 let frame = Wrist::new(*side, weight, playing);
@@ -113,7 +118,7 @@ impl Hands {
 }
 
 // Use identical edge intersections and UVs on both sides of the cut.
-fn clip_sleeve(
+pub(super) fn clip_sleeve(
     arm: &DrawableSnapshot,
     side: f32,
     cut: f32,
@@ -196,7 +201,7 @@ impl Wrist {
     }
 }
 
-fn stroke(mesh: &mut DrawableSnapshot, [x, y]: [f32; 2], [u, v]: [f32; 2], radius: f32) {
+pub(super) fn stroke(mesh: &mut DrawableSnapshot, [x, y]: [f32; 2], [u, v]: [f32; 2], radius: f32) {
     let half = (u - x).hypot(v - y) * 0.5;
     oval(
         mesh,

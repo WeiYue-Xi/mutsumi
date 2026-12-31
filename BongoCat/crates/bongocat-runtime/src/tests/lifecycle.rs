@@ -338,6 +338,8 @@ fn model_settings_command_is_revisioned_and_published() {
 
     let settings = ModelSettings {
         mirror: true,
+        mutsumi_stage_outfit: false,
+        mutsumi_auto_sit: false,
         mirror_pointer_tracking_horizontal: true,
         mirror_pointer_tracking_vertical: false,
         ignore_keyboard: false,

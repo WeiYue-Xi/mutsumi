@@ -1,6 +1,7 @@
 //! Count only time with a visible pet. Activity elsewhere on the desktop
 //! belongs to IdleHide, not to this animation.
 use super::*;
+use crate::PetAction;
 use bongocat_runtime::{DAYDREAM_DURATION, IdlePose};
 use std::hash::{BuildHasher, RandomState};
 
@@ -16,21 +17,49 @@ struct Performance {
 #[derive(Default)]
 pub(crate) struct DaydreamClock {
     starts_at: Option<Duration>,
-    guitar: Option<bool>,
+    action: Option<PetAction>,
     manual: bool,
     music: Option<Performance>,
 }
 
 impl DaydreamClock {
-    pub(crate) fn play_now(&mut self, now: Duration, guitar: bool) {
+    pub(crate) fn play_now(&mut self, now: Duration, action: PetAction) {
         self.reset();
         self.starts_at = Some(now);
-        self.guitar = Some(guitar);
+        self.action = Some(action);
         self.manual = true;
     }
 
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub(super) fn blocks_seating(&self, already_seated: bool) -> bool {
+        // A menu performance keeps its starting posture. Desk rests need
+        // the desktop even when requested from a sill.
+        self.manual
+            && !(already_seated
+                && matches!(self.action, Some(PetAction::Guitar | PetAction::Juice)))
+    }
+
+    pub(super) fn seated(&mut self, now: Duration, playing: bool, mut seat: IdlePose) -> IdlePose {
+        // Keep the music clock through seating and standing. Random desk
+        // rests wait until she has left the edge.
+        if let IdlePose::WindowSeat {
+            music,
+            elapsed: seated,
+        } = &mut seat
+        {
+            let pose = self.pose(now, true, self.manual, playing);
+            if let Some(IdlePose::Juice { elapsed, .. }) = pose {
+                return IdlePose::Juice {
+                    elapsed,
+                    seat: Some(*seated),
+                };
+            }
+            *music = pose.and_then(IdlePose::guitar_timing);
+        }
+        seat
     }
 
     pub(crate) fn touch(&mut self) {
@@ -54,7 +83,7 @@ impl DaydreamClock {
         // random rests and keeps its own phase through clicks and short gaps.
         if !self.manual && (playing || self.music.is_some()) {
             self.starts_at = None;
-            self.guitar = None;
+            self.action = None;
             let music = self.music.get_or_insert(Performance {
                 start: now,
                 release: None,
@@ -67,7 +96,8 @@ impl DaydreamClock {
                 let release = *music.release.get_or_insert(now);
                 let blend = BLEND
                     .min(release.saturating_sub(music.start))
-                    .saturating_sub(now.saturating_sub(release));
+                    // Preserve the 360 ms entrance curve but release twice as fast.
+                    .saturating_sub(now.saturating_sub(release).saturating_mul(2));
                 if blend.is_zero() {
                     self.music = None;
                     return self.observe(now, available);
@@ -96,17 +126,32 @@ impl DaydreamClock {
         let starts_at = self
             .starts_at
             .get_or_insert_with(|| now.saturating_add(WAIT));
+        // A walk may have carried us past the deadline. Start the full
+        // animation on the first free frame, without skipping the transition.
+        if self.action.is_none() && now >= *starts_at {
+            *starts_at = now;
+        }
         let elapsed = now.checked_sub(*starts_at)?;
         if elapsed >= DAYDREAM_DURATION {
             *starts_at = now.saturating_add(WAIT);
-            self.guitar = None;
+            self.action = None;
             self.manual = false;
             return None;
         }
-        Some(if *self.guitar.get_or_insert_with(choose_guitar) {
-            IdlePose::Guitar(elapsed)
-        } else {
-            IdlePose::Desk(elapsed)
+        let action = self.action.get_or_insert_with(|| {
+            if choose_guitar() {
+                PetAction::Guitar
+            } else {
+                PetAction::Desk
+            }
+        });
+        Some(match action {
+            PetAction::Guitar => IdlePose::Guitar(elapsed),
+            PetAction::Desk => IdlePose::Desk(elapsed),
+            PetAction::Juice => IdlePose::Juice {
+                elapsed,
+                seat: None,
+            },
         })
     }
 }
@@ -114,6 +159,76 @@ impl DaydreamClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn juice_keeps_a_manual_seat_then_yields_to_music() {
+        let mut clock = DaydreamClock::default();
+        clock.play_now(WAIT, PetAction::Juice);
+        let seat = IdlePose::WindowSeat {
+            elapsed: WAIT,
+            music: None,
+        };
+        assert!(clock.blocks_seating(false));
+        assert!(!clock.blocks_seating(true));
+        assert_eq!(
+            clock.seated(WAIT + BLEND, true, seat),
+            IdlePose::Juice {
+                elapsed: BLEND,
+                seat: Some(WAIT)
+            }
+        );
+        assert_eq!(clock.seated(WAIT + DAYDREAM_DURATION, true, seat), seat);
+        assert!(matches!(
+            clock.seated(WAIT + DAYDREAM_DURATION + BLEND, true, seat),
+            IdlePose::WindowSeat { music: Some(_), .. }
+        ));
+        clock.play_now(WAIT, PetAction::Juice);
+        clock.touch();
+        assert_eq!(clock.pose(WAIT, true, true, false), None);
+    }
+
+    #[test]
+    fn desktop_guitar_and_desk_rest_defer_seating() {
+        let mut clock = DaydreamClock::default();
+        clock.observe(Duration::ZERO, true);
+        assert!(clock.observe(WAIT, true).is_some());
+        assert!(!clock.blocks_seating(false));
+        let seat = IdlePose::WindowSeat {
+            elapsed: Duration::ZERO,
+            music: None,
+        };
+        assert_eq!(clock.seated(WAIT, false, seat), seat);
+        assert!(clock.action.is_none());
+        clock.play_now(WAIT, PetAction::Guitar);
+        assert!(clock.blocks_seating(false));
+        assert!(clock.observe(WAIT + DAYDREAM_DURATION, true).is_none());
+        assert!(!clock.blocks_seating(false));
+        clock.play_now(WAIT, PetAction::Desk);
+        assert!(clock.blocks_seating(true));
+        assert!(clock.blocks_seating(false));
+    }
+
+    #[test]
+    fn manual_guitar_keeps_the_seat_clock_through_release_and_replay() {
+        let mut clock = DaydreamClock::default();
+        let seat = |elapsed, music| IdlePose::WindowSeat { elapsed, music };
+        let tail = Duration::from_millis(100);
+        for start in [WAIT, WAIT + DAYDREAM_DURATION] {
+            clock.play_now(start, PetAction::Guitar);
+            for t in [
+                Duration::ZERO,
+                BLEND,
+                DAYDREAM_DURATION - tail,
+                DAYDREAM_DURATION,
+            ] {
+                let now = start + t;
+                assert!(!clock.blocks_seating(true));
+                let timing = (t < DAYDREAM_DURATION).then_some((t, t.min(DAYDREAM_DURATION - t)));
+                assert_eq!(clock.seated(now, false, seat(now, None)), seat(now, timing));
+            }
+            assert!(!clock.blocks_seating(false));
+        }
+    }
 
     #[test]
     fn music_overrides_idle_and_keeps_playing_until_fade_and_new_wait() {
@@ -141,16 +256,35 @@ mod tests {
         }
         let end = start + Duration::from_secs(3601);
         assert!(clock.pose(end, true, true, false).is_some());
-        assert!(clock.pose(end + BLEND / 2, true, true, false).is_some());
-        assert_eq!(clock.pose(end + BLEND, true, true, false), None);
+        assert!(clock.pose(end + BLEND / 4, true, true, false).is_some());
+        assert_eq!(clock.pose(end + BLEND / 2, true, true, false), None);
         assert_eq!(clock.pose(end + WAIT, true, true, false), None);
         assert!(clock.pose(end + BLEND + WAIT, true, true, false).is_some());
     }
 
     #[test]
+    fn seated_pause_puts_the_guitar_away_in_180_ms_without_standing_up() {
+        let mut clock = DaydreamClock::default();
+        let pose = IdlePose::WindowSeat {
+            elapsed: WAIT,
+            music: None,
+        };
+        clock.seated(Duration::ZERO, true, pose);
+        assert_ne!(clock.seated(WAIT, false, pose), pose);
+        assert_ne!(
+            clock.seated(WAIT + Duration::from_millis(90), false, pose),
+            pose
+        );
+        assert_eq!(
+            clock.seated(WAIT + Duration::from_millis(180), false, pose),
+            pose
+        );
+    }
+
+    #[test]
     fn music_yields_to_a_manual_rest_and_resets_when_hidden() {
         let mut clock = DaydreamClock::default();
-        clock.play_now(Duration::ZERO, false);
+        clock.play_now(Duration::ZERO, PetAction::Desk);
         assert_eq!(
             clock.pose(Duration::ZERO, true, true, true),
             Some(IdlePose::Desk(Duration::ZERO))
@@ -167,13 +301,13 @@ mod tests {
     #[test]
     fn manual_pose_can_start_immediately_switch_and_rearm() {
         let mut clock = DaydreamClock::default();
-        clock.play_now(Duration::ZERO, true);
+        clock.play_now(Duration::ZERO, PetAction::Guitar);
         assert_eq!(
             clock.observe(Duration::ZERO, true),
             Some(IdlePose::Guitar(Duration::ZERO))
         );
         let now = Duration::from_secs(1);
-        clock.play_now(now, false);
+        clock.play_now(now, PetAction::Desk);
         assert_eq!(
             clock.observe(now, true),
             Some(IdlePose::Desk(Duration::ZERO))
@@ -188,19 +322,19 @@ mod tests {
     }
 
     #[test]
-    fn thirty_seconds_quiet_then_five_seconds_rest_then_rearm() {
+    fn thirty_seconds_quiet_then_ten_seconds_rest_then_rearm() {
         let mut clock = DaydreamClock::default();
         let mut tick = |ms| clock.observe_with(Duration::from_millis(ms), true, || false);
         assert_eq!(tick(0), None);
-        assert_eq!(tick(29999), None);
-        assert_eq!(tick(30000), Some(IdlePose::Desk(Duration::ZERO)));
+        assert_eq!(tick(29_999), None);
+        assert_eq!(tick(30_000), Some(IdlePose::Desk(Duration::ZERO)));
         assert_eq!(
-            tick(34999),
-            Some(IdlePose::Desk(Duration::from_millis(4999)))
+            tick(39_999),
+            Some(IdlePose::Desk(Duration::from_millis(9_999)))
         );
-        assert_eq!(tick(35000), None);
-        assert_eq!(tick(64999), None);
-        assert_eq!(tick(65000), Some(IdlePose::Desk(Duration::ZERO)));
+        assert_eq!(tick(40_000), None);
+        assert_eq!(tick(69_999), None);
+        assert_eq!(tick(70_000), Some(IdlePose::Desk(Duration::ZERO)));
     }
 
     #[test]

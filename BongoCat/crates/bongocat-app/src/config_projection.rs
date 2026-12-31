@@ -89,6 +89,8 @@ pub(crate) const fn cursor_settings_from_config(config: &NativeConfig) -> Cursor
 pub(crate) const fn model_settings_from_config(config: &NativeConfig) -> ModelSettings {
     ModelSettings {
         mirror: config.model.mirror,
+        mutsumi_stage_outfit: config.model.mutsumi_stage_outfit,
+        mutsumi_auto_sit: config.model.mutsumi_auto_sit,
         mirror_pointer_tracking_horizontal: config.model.mirror_pointer_tracking_horizontal,
         mirror_pointer_tracking_vertical: config.model.mirror_pointer_tracking_vertical,
         ignore_keyboard: config.model.ignore_keyboard,

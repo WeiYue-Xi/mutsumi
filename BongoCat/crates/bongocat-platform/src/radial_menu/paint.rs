@@ -142,6 +142,30 @@ fn icon(action: Action) -> PathBuilder {
         }
     };
     match action {
+        Action::ToggleAutoSit => {
+            p.push_circle(10., 4., 2.3);
+            line(&mut p, &[(10., 9.), (10., 14.), (17., 14.), (19., 21.)]);
+            line(&mut p, &[(3., 17.), (14., 17.), (14., 22.)]);
+            line(&mut p, &[(10., 9.), (5., 14.)]);
+        }
+        Action::ToggleOutfit => {
+            // A small hanger, kept open above the shoulders.
+            p.move_to(9., 6.);
+            p.cubic_to(9., 1.5, 15., 1.5, 15., 6.);
+            p.quad_to(15., 8., 12., 9.);
+            p.line_to(12., 11.);
+            line(
+                &mut p,
+                &[
+                    (12., 11.),
+                    (22., 17.),
+                    (22., 19.),
+                    (2., 19.),
+                    (2., 17.),
+                    (12., 11.),
+                ],
+            );
+        }
         Action::PlayGuitar => {
             p.move_to(13., 6.);
             p.cubic_to(9., 4., 9., 9., 6., 9.);
@@ -162,6 +186,15 @@ fn icon(action: Action) -> PathBuilder {
             );
             p.push_circle(10., 13., 1.6);
             line(&mut p, &[(6., 15.), (8., 17.)]);
+        }
+        Action::DrinkJuice => {
+            line(
+                &mut p,
+                &[(4., 8.), (20., 8.), (18., 22.), (6., 22.), (4., 8.)],
+            );
+            line(&mut p, &[(12., 13.), (15., 3.), (21., 2.)]);
+            p.move_to(5., 13.);
+            p.cubic_to(10., 10., 13., 16., 19., 13.);
         }
         Action::RestAtDesk => {
             p.move_to(15., 3.);
@@ -226,10 +259,11 @@ fn icon(action: Action) -> PathBuilder {
             }
             p.close();
         }
-        Action::OpenFullMenu => {
-            for x in [4., 12., 20.] {
-                p.push_circle(x, 12., 1.25);
-            }
+        Action::Quit => {
+            line(&mut p, &[(12., 2.), (12., 12.)]);
+            p.move_to(6.5, 5.5);
+            p.cubic_to(-0.5, 11., 3.5, 22., 12., 22.);
+            p.cubic_to(20.5, 22., 24.5, 11., 17.5, 5.5);
         }
         _ => {}
     }
@@ -321,6 +355,10 @@ fn draw(s: &State) -> Result<Surface> {
         } else {
             match item.action {
                 Action::PlayGuitar => 0x9e5368,
+                Action::DrinkJuice => 0xb26419,
+                Action::Quit => 0xb04444,
+                Action::ToggleOutfit => 0x926423,
+                Action::ToggleAutoSit => 0x346c83,
                 Action::RestAtDesk => 0x65589a,
                 _ => 0x166b61,
             }

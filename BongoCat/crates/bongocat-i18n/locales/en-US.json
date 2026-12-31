@@ -35,14 +35,17 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "Outfit",
+      "auto_sit": "Auto sit",
       "guitar": "Guitar",
       "desk": "Rest",
+      "juice": "Juice",
       "right": "Go right",
       "roam": "Roam",
       "pin": "Pin",
       "hide": "Hide",
       "settings": "Settings",
-      "more": "More"
+      "quit": "Quit"
     },
     "title": "BongoCat",
     "walk_right": "Walk right",

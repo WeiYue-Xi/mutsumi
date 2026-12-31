@@ -263,6 +263,8 @@ fn application_projects_model_interaction_settings_at_startup() {
         application.runtime_client().snapshot().model_settings,
         ModelSettings {
             mirror: true,
+            mutsumi_stage_outfit: false,
+            mutsumi_auto_sit: true,
             mirror_pointer_tracking_horizontal: true,
             mirror_pointer_tracking_vertical: true,
             ignore_keyboard: true,
