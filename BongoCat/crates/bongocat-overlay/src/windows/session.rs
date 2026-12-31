@@ -516,20 +516,7 @@ impl ProductOverlaySession {
                 self.overlay.window.set_origin(correction)?;
             }
         }
-        // Pointer routing and window opacity are applied every tick rather than
-        // only when the settings change, because the hover hide and the idle
-        // hide change both while the session keeps running.
-        self.update_hover_presentation(
-            self.options,
-            runtime_snapshot.cursor.sample,
-            runtime_snapshot.input.last_input_sequence,
-            runtime_snapshot.gamepad_axis_transport.published,
-            runtime_snapshot.input.pressed_modifiers,
-            runtime_snapshot.platform_input.service_status == PlatformInputServiceStatus::Running,
-        )?;
-        self.options.maximum_fps = runtime_snapshot.maximum_fps;
-        let overlay_visible = runtime_snapshot.overlay_visible;
-        // While an owned popup has capture, keep the pet inside its ring.
+        // An owned menu has the pointer. Keep its anchor visible and stationary.
         // SAFETY: both handles are queried synchronously on their UI thread.
         let menu_open = unsafe {
             use windows::Win32::UI::{
@@ -540,11 +527,22 @@ impl ProductOverlaySession {
             !capture.is_invalid()
                 && GetWindow(capture, GW_OWNER).ok() == Some(self.overlay.window.hwnd)
         };
-        let visible_pet = overlay_visible
-            && !minimized
-            && !self.options.window_mode
-            && self.overlay.applied_alpha > 0.0;
-        let available = visible_pet
+        // Pointer routing and window opacity are applied every tick rather than
+        // only when the settings change, because the hover hide and the idle
+        // hide change both while the session keeps running.
+        self.update_hover_presentation(
+            self.options,
+            runtime_snapshot.cursor.sample,
+            runtime_snapshot.input.last_input_sequence,
+            runtime_snapshot.gamepad_axis_transport.published,
+            runtime_snapshot.input.pressed_modifiers,
+            runtime_snapshot.platform_input.service_status == PlatformInputServiceStatus::Running
+                && !menu_open,
+        )?;
+        self.options.maximum_fps = runtime_snapshot.maximum_fps;
+        let overlay_visible = runtime_snapshot.overlay_visible;
+        let active_pet = self.pet_active(overlay_visible, minimized);
+        let available = active_pet
             && !menu_open
             && !self.overlay.window.is_resize_dragging()
             && self.overlay.window._state.seat_drag.is_none()
@@ -556,14 +554,17 @@ impl ProductOverlaySession {
         let supported = !self.input_stopped && self.runtime_client.supports_daydream(generation);
         if !supported {
             self.music.take();
-        } else if self.music.is_none() && visible_pet {
+        } else if self.music.is_none() && active_pet {
             self.music = Some(bongocat_platform::MusicPlayback::start());
         }
         let playing = self
             .music
             .as_ref()
             .is_some_and(bongocat_platform::MusicPlayback::playing);
-        if self.overlay.window._state.dropped {
+        let state = &mut self.overlay.window._state;
+        state.live_pet_drag = supported && !self.options.window_mode;
+        let dragging = state.seat_drag.is_some();
+        if state.dropped || dragging && self.walk.in_transit() {
             self.walk.stop(&self.runtime_client);
         }
         let seat = if !supported
@@ -586,12 +587,27 @@ impl ProductOverlaySession {
             }
             None
         } else {
-            self.seat.update(
-                &mut self.overlay.window,
+            // Only pointer-driven translation feeds the rig. Window following,
+            // snapping, zooming and autonomous trips are separate motions.
+            let window = &mut self.overlay.window;
+            let before = window._state.last_bounds;
+            let pose = self.seat.update(
+                window,
                 now,
                 runtime_snapshot.model_settings.mutsumi_auto_sit,
                 !available,
-            )?
+            )?;
+            if dragging
+                && let (Some(a), Some(b)) = (before, window._state.last_bounds)
+                && (a.x, a.y) != (b.x, b.y)
+            {
+                let scale = a.height.max(1) as f32;
+                self.runtime_client.drag_pet_by(
+                    generation,
+                    [(b.x - a.x) as f32 / scale, (b.y - a.y) as f32 / scale],
+                );
+            }
+            pose
         };
         let idle_pose = if let Some(pose) = seat {
             self.walk.stop(&self.runtime_client);
@@ -600,13 +616,13 @@ impl ProductOverlaySession {
                     .window
                     ._state
                     .daydream
-                    .seated(now, playing, pose),
+                    .seated(now, available, playing, pose),
             )
         } else {
             self.walk.idle_pose(
                 &mut self.overlay.window._state.daydream,
                 now,
-                visible_pet && supported,
+                active_pet && supported,
                 available,
                 playing,
             )
@@ -614,7 +630,7 @@ impl ProductOverlaySession {
         let resting = self
             .runtime_client
             .set_daydream(self.overlay.renderer.model_generation, idle_pose);
-        let can_walk = visible_pet
+        let can_walk = active_pet
             && !matches!(idle_pose, Some(bongocat_runtime::IdlePose::Music { .. }))
             && (runtime_snapshot.overlay_settings.auto_walk || self.walk.requested());
         if can_walk && (resting || !available) {
@@ -774,6 +790,16 @@ impl ProductOverlaySession {
         self.frames_presented = self.frames_presented.saturating_add(1);
         self.overlay.set_visible(true)?;
         Ok(OverlayTickOutcome::Presented)
+    }
+
+    // Hover changes only opacity and pointer routing. Even at zero hover
+    // alpha, keep advancing the current action, walk and window attachment.
+    pub(super) fn pet_active(&self, overlay_visible: bool, minimized: bool) -> bool {
+        overlay_visible
+            && !minimized
+            && !self.options.window_mode
+            && self.options.opacity_percent > 0
+            && self.idle.visible() > 0.0
     }
 
     pub(crate) fn window_bounds(&self) -> Result<OverlayWindowBounds, OverlayError> {
@@ -985,6 +1011,41 @@ impl ProductOverlaySession {
     /// Whether the model window is currently shown.
     pub(crate) fn is_visible(&self) -> bool {
         self.overlay.window.is_visible()
+    }
+
+    pub(crate) fn pet_interaction(&self) -> Option<(u64, u64)> {
+        let window = &self.overlay.window;
+        let state = &window._state;
+        let snapshot = self.runtime_client.snapshot();
+        // SAFETY: the session owns this HWND throughout the UI-thread query.
+        let minimized = unsafe { IsIconic(window.hwnd) }.as_bool();
+        if !self.pet_active(snapshot.overlay_visible, minimized)
+            || !window.is_visible()
+            || self.input_stopped
+            || state.close_requested
+            || state.moving
+            || state.seat_drag.is_some()
+            || window.is_resize_dragging()
+            || self
+                .options
+                .hold_modifier_pressed(snapshot.input.pressed_modifiers)
+        {
+            return None;
+        }
+        // SAFETY: read only the UI thread's current capture. A menu or drag wins.
+        let busy = unsafe {
+            use windows::Win32::UI::{
+                Input::KeyboardAndMouse::GetCapture,
+                WindowsAndMessaging::{GW_OWNER, GetWindow},
+            };
+            let capture = GetCapture();
+            capture == window.hwnd
+                || (!capture.is_invalid() && GetWindow(capture, GW_OWNER).ok() == Some(window.hwnd))
+        };
+        if busy {
+            return None;
+        }
+        Some((self.model_generation(), state.daydream.interaction))
     }
 
     pub(crate) fn model_generation(&self) -> u64 {

@@ -31,6 +31,7 @@ pub(crate) fn system_menu_presentation(snapshot: &SettingsSnapshot) -> SystemMen
             guitar: text("system_menu.radial.guitar"),
             desk: text("system_menu.radial.desk"),
             juice: text("system_menu.radial.juice"),
+            chat: text("system_menu.radial.chat"),
             right: text("system_menu.radial.right"),
             roam: text("system_menu.radial.roam"),
             pin: text("system_menu.radial.pin"),

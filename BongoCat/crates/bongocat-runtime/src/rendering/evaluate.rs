@@ -132,7 +132,7 @@ impl RuntimeRenderer {
             }
             None => Duration::ZERO,
         };
-        let (pose, rest) = active.walk_rig.as_ref().map_or((None, None), |_| {
+        let (pose, rest, drag) = active.walk_rig.as_ref().map_or((None, None, [0.; 2]), |_| {
             self.walk
                 .sample(active.model_generation, self.model_settings.mirror)
         });
@@ -166,6 +166,7 @@ impl RuntimeRenderer {
         snapshot.active_keys = resolve_key_overlays(&active.resources, input.key_presses);
         snapshot.mirror_horizontal = self.model_settings.mirror;
         if let Some(rig) = &mut active.walk_rig {
+            rig.apply_drag(&mut snapshot, drag, physics_delta);
             rig.apply(
                 &mut snapshot,
                 pose.as_ref(),

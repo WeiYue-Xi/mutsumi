@@ -15,6 +15,7 @@ pub(in crate::rendering) struct WalkRig {
     skirt: DrawableId,
     prop: DrawableId,
     hair_back: DrawableId,
+    hair: hair::Hair,
     features: Vec<DrawableId>,
     right_leg: Vec<bool>,
     walking: bool,
@@ -76,6 +77,7 @@ impl WalkRig {
             skirt: model.drawable_id("skirt")?,
             prop: model.drawable_id("prop_cucumber")?,
             hair_back: model.drawable_id("hair_back")?,
+            hair: hair::Hair::bind(model),
             features: [
                 "eyebrow_L",
                 "eyebrow_R",
@@ -111,6 +113,15 @@ impl WalkRig {
             }
         }
         Some(rig)
+    }
+
+    pub(in crate::rendering) fn apply_drag(
+        &mut self,
+        snapshot: &mut RenderSnapshot,
+        delta: [f32; 2],
+        dt: std::time::Duration,
+    ) {
+        self.hair.apply(snapshot, delta, dt);
     }
 
     pub(in crate::rendering) fn apply(

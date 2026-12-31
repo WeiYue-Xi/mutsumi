@@ -38,6 +38,7 @@ pub struct SystemMenuPresentation {
 #[cfg(target_os = "windows")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RadialLabels {
+    pub chat: String,
     pub outfit: String,
     pub auto_sit: String,
     pub guitar: String,
@@ -57,6 +58,8 @@ pub struct RadialLabels {
 /// the only owner of what each action means.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SystemMenuAction {
+    #[cfg(target_os = "windows")]
+    OpenChat,
     OpenSettings,
     #[cfg(target_os = "windows")]
     WalkRight,

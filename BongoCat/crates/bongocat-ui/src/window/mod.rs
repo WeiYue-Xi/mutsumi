@@ -340,6 +340,10 @@ pub struct SettingsView {
     pub(crate) hold_modifier_recording_generation: u64,
     pub(crate) window_hidden: bool,
     pub(crate) navigation_memory: SettingsNavigationMemory,
+    #[cfg(target_os = "windows")]
+    api_panel: Option<gpui_kit::AnyView>,
+    #[cfg(target_os = "windows")]
+    api_jump: usize,
     pub(crate) applied_theme: Option<SettingsTheme>,
     pub(crate) language_select: Entity<LanguageSelectState>,
     pub(crate) theme_select: Entity<ThemeSelectState>,

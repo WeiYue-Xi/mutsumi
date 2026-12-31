@@ -41,7 +41,12 @@ serde_json.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+reqwest = { version = "=0.12.28", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }
+url.workspace = true
+
 [dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
 bongocat-plugin-manager.workspace = true
 tempfile.workspace = true
 

@@ -15,9 +15,9 @@ fn only_music_can_hold_the_guitar_past_ten_seconds() {
         blend: elapsed,
     });
     assert!(slot.daydream(7, music));
-    assert_eq!(slot.sample(7, false), (None, music));
+    assert_eq!(slot.sample(7, false), (None, music, [0.; 2]));
     assert!(!slot.daydream(7, None));
-    assert_eq!(slot.sample(7, false), (None, None));
+    assert_eq!(slot.sample(7, false), (None, None, [0.; 2]));
 }
 
 #[test]
@@ -29,10 +29,10 @@ fn daydream_only_overrides_a_matching_active_rig_and_resets_on_switch() {
     slot.set(WalkSample::new(7, 0.16, 0.25));
     assert!(!slot.daydream(6, elapsed));
     assert!(slot.daydream(7, elapsed));
-    assert_eq!(slot.sample(7, false), (None, elapsed));
-    assert_eq!(slot.sample(8, false), (None, None));
+    assert_eq!(slot.sample(7, false), (None, elapsed, [0.; 2]));
+    assert_eq!(slot.sample(8, false), (None, None, [0.; 2]));
     slot.bind(Some(8), false);
-    assert_eq!(slot.sample(8, false), (None, None));
+    assert_eq!(slot.sample(8, false), (None, None, [0.; 2]));
     slot.bind(None, false);
     assert!(!slot.daydream(8, elapsed));
 }

@@ -25,6 +25,9 @@
     "app_system": {
       "title": "Ứng dụng & hệ thống"
     },
+    "api": {
+      "title": "Cài đặt API"
+    },
     "about": {
       "title": "Giới thiệu"
     },
@@ -39,6 +42,7 @@
       "auto_sit": "Tự ngồi",
       "guitar": "Guitar",
       "desk": "Nghỉ",
+      "chat": "Chat AI",
       "juice": "Nước ép",
       "right": "Qua phải",
       "roam": "Đi dạo",

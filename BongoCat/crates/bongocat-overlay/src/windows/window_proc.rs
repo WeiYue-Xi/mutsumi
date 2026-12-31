@@ -380,17 +380,17 @@ pub(crate) unsafe extern "system" fn window_proc(
             // pet's right-button drag or caption-wide hit-test override.
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
-        // The native caption move loop blocks frame ticks. A seated pet needs
-        // live frames so she can stand up before the mouse button is released.
+        // The native caption move loop blocks animation. Keep ticking for
+        // this rig's hair and for the transition away from a window seat.
         if presses_left_button(message)
-            && state.seat_edge.is_some()
+            && (state.live_pet_drag || state.seat_edge.is_some())
             && state.drag.is_none()
             && state.seat_drag.is_none()
         {
             // SAFETY: this is the owned borderless popup, so the client point
             // is also the offset from its top left in physical pixels.
             let grip = unsafe { message_client_point(hwnd, message, lparam) };
-            state.seat_drag = Some(window_seat::SeatDrag::new(grip));
+            state.seat_drag = Some(window_seat::SeatDrag::new(grip, state.seat_edge.is_some()));
             state.dropped = false;
             // SAFETY: mouse capture belongs to this window on this thread.
             let _ = unsafe { SetCapture(hwnd) };

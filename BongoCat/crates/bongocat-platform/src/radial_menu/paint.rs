@@ -3,8 +3,8 @@
 use super::*;
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, PathBuilder, PixmapMut, Stroke, Transform};
 
-struct Surface {
-    dc: HDC,
+pub(super) struct Surface {
+    pub(super) dc: HDC,
     bitmap: HBITMAP,
     previous: HGDIOBJ,
     pixels: *mut u8,
@@ -12,7 +12,7 @@ struct Surface {
 }
 
 impl Surface {
-    fn new(side: i32) -> Result<Self> {
+    pub(super) fn new(side: i32) -> Result<Self> {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -46,7 +46,7 @@ impl Surface {
         }
     }
 
-    fn bytes(&mut self) -> &mut [u8] {
+    pub(super) fn bytes(&mut self) -> &mut [u8] {
         // SAFETY: unique borrow of the live section. Flush queued GDI writes
         // before CPU access, and never call GDI with the slice outstanding.
         unsafe {
@@ -127,7 +127,7 @@ impl Drop for Surface {
     }
 }
 
-fn color(rgb: u32, alpha: u8) -> Paint<'static> {
+pub(super) fn color(rgb: u32, alpha: u8) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color_rgba8(rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8, alpha);
     p
@@ -245,6 +245,22 @@ fn icon(action: Action) -> PathBuilder {
             p.push_circle(12., 12., 3.);
             line(&mut p, &[(3., 3.), (21., 21.)]);
         }
+        Action::OpenChat => {
+            p.move_to(7., 3.);
+            p.line_to(17., 3.);
+            p.quad_to(22., 3., 22., 8.);
+            p.line_to(22., 14.);
+            p.quad_to(22., 18., 17., 18.);
+            p.line_to(11., 18.);
+            p.line_to(5., 22.);
+            p.line_to(6., 18.);
+            p.quad_to(2., 18., 2., 14.);
+            p.line_to(2., 8.);
+            p.quad_to(2., 3., 7., 3.);
+            for x in [7., 12., 17.] {
+                p.push_circle(x, 10.5, 0.55);
+            }
+        }
         Action::OpenSettings => {
             p.push_circle(12., 12., 3.);
             for i in 0..32 {
@@ -278,13 +294,16 @@ fn draw(s: &State) -> Result<Surface> {
     pixels.fill(0);
     let mut canvas = PixmapMut::from_bytes(pixels, side, side).expect("32-bit DIB");
     let scale = layout.scale;
-    let center = side as f32 / 2.;
-    let ring = PathBuilder::from_circle(
-        center,
-        center,
-        layout.radius * (0.84 + 0.16 * s.progress.get()),
-    )
-    .unwrap();
+    let mut links = PathBuilder::new();
+    for row in &layout.rows {
+        let (x, y) = row.point(layout.center, 0., s.progress.get());
+        links.move_to(x, y);
+        for i in 1..=128 {
+            let (x, y) = row.point(layout.center, i as f32 / 128., s.progress.get());
+            links.line_to(x, y);
+        }
+    }
+    let ring = links.finish().expect("menu has at least one row");
     for (width, paint) in [(3., color(0x224847, 65)), (1.5, color(0xd4ffef, 215))] {
         canvas.stroke_path(
             &ring,
@@ -298,7 +317,7 @@ fn draw(s: &State) -> Result<Surface> {
         );
     }
     for (index, item) in s.buttons.iter().enumerate() {
-        let (x, y) = layout.point(index, s.buttons.len(), s.progress.get());
+        let (x, y) = layout.point(index, s.progress.get());
         let hot = s.hover.get() == Some(index);
         let mut circle = |dx: f32, dy: f32, r: f32, paint: Paint| {
             let path = PathBuilder::from_circle(x + dx * scale, y + dy * scale, r * scale).unwrap();
@@ -377,7 +396,7 @@ fn draw(s: &State) -> Result<Surface> {
         );
     }
     for (index, item) in s.buttons.iter().enumerate() {
-        let (x, y) = layout.point(index, s.buttons.len(), s.progress.get());
+        let (x, y) = layout.point(index, s.progress.get());
         surface.label(item, x, y, scale, s.hover.get() == Some(index));
     }
     Ok(surface)

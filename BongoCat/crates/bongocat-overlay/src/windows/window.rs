@@ -35,6 +35,7 @@ pub(crate) struct OverlayWindow {
 
 pub(crate) struct OverlayWindowState {
     pub(super) seat_edge: Option<window_seat::Edge>,
+    pub(super) live_pet_drag: bool,
     pub(super) seat_drag: Option<window_seat::SeatDrag>,
     pub(super) moving: bool,
     pub(super) dropped: bool,
@@ -139,6 +140,7 @@ impl OverlayWindow {
         let initial_y = bounds.map_or(cursor.y, |value| value.y);
         let mut state = Box::new(OverlayWindowState {
             seat_edge: None,
+            live_pet_drag: false,
             seat_drag: None,
             moving: false,
             dropped: false,

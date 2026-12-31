@@ -139,6 +139,13 @@ pub(crate) fn ensure_settings_window(cx: &mut App) -> Result<SettingsWindowHandl
             cx,
         )
     })?;
+    #[cfg(target_os = "windows")]
+    window_handle
+        .update(cx, |view, window, cx| {
+            let panel = crate::ai::settings_panel(window, cx);
+            view.set_api_panel(panel, cx);
+        })
+        .map_err(|e| e.to_string())?;
     cx.global_mut::<ProductCoordinator>().settings_window = Some(window_handle.clone());
     Ok(window_handle)
 }

@@ -13,7 +13,11 @@ use windows::{
     core::{Result, w},
 };
 
+mod layout;
 mod paint;
+mod reply;
+use layout::Layout;
+pub(crate) use reply::ReplyBubble;
 #[cfg(test)]
 mod tests;
 
@@ -52,43 +56,10 @@ fn items(p: &SystemMenuPresentation, poses: bool, outfit: Option<bool>) -> Vec<I
     push(Action::Quit, &l.quit, false);
     push(Action::ToggleOverlayVisibility, &l.hide, false);
     push(Action::ToggleAlwaysOnTop, &l.pin, p.always_on_top_enabled);
+    if poses && p.walk_right_available {
+        push(Action::OpenChat, &l.chat, false);
+    }
     buttons
-}
-
-struct Layout {
-    origin: POINT,
-    side: i32,
-    scale: f32,
-    radius: f32,
-}
-
-impl Layout {
-    fn fit(pet: RECT, work: RECT, dpi: u32) -> Self {
-        let span = (work.right - work.left).min(work.bottom - work.top);
-        let scale = (dpi.max(96) as f32 / 96.).min(span as f32 / 432.);
-        let size = (pet.right - pet.left).min(pet.bottom - pet.top) as f32;
-        let radius = (size * 0.46 + 34. * scale)
-            .clamp(166. * scale, 204. * scale)
-            .min(span as f32 / 2. - 50. * scale);
-        let side = ((radius + 50. * scale).ceil() as i32 * 2).min(span);
-        let origin = POINT {
-            x: (pet.left + (pet.right - pet.left - side) / 2).clamp(work.left, work.right - side),
-            y: (pet.top + (pet.bottom - pet.top - side) / 2).clamp(work.top, work.bottom - side),
-        };
-        Self {
-            origin,
-            side,
-            scale,
-            radius,
-        }
-    }
-
-    fn point(&self, index: usize, count: usize, progress: f32) -> (f32, f32) {
-        let angle = index as f32 * std::f32::consts::TAU / count as f32;
-        let r = self.radius * (0.84 + 0.16 * progress);
-        let c = self.side as f32 / 2.;
-        (c + angle.sin() * r, c - angle.cos() * r)
-    }
 }
 
 struct State {
@@ -106,9 +77,7 @@ struct State {
 impl State {
     fn hit(&self, x: f32, y: f32) -> Option<usize> {
         (0..self.buttons.len()).find(|&index| {
-            let (cx, cy) = self
-                .layout
-                .point(index, self.buttons.len(), self.progress.get());
+            let (cx, cy) = self.layout.point(index, self.progress.get());
             (cx - x).hypot(cy - y) <= 38. * self.layout.scale
         })
     }
@@ -161,6 +130,17 @@ impl RadialMenu {
         unsafe {
             let mut pet = RECT::default();
             GetWindowRect(owner, &mut pet)?;
+            // The seated rig can be scaled down against the top of the
+            // original HWND. Align vertically to the actual painted rows,
+            // keeping the body axis stable even with a guitar on one side.
+            let mut region = RECT::default();
+            if poses
+                && GetWindowRgnBox(owner, &mut region).0 > NULLREGION.0
+                && region.bottom > region.top
+            {
+                pet.bottom = pet.top + region.bottom;
+                pet.top += region.top;
+            }
             let mut info = MONITORINFO {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..Default::default()
@@ -173,7 +153,8 @@ impl RadialMenu {
             if info.rcWork.right <= info.rcWork.left || info.rcWork.bottom <= info.rcWork.top {
                 return Err(E_INVALIDARG.into());
             }
-            let layout = Layout::fit(pet, info.rcWork, GetDpiForWindow(owner));
+            let buttons = items(presentation, poses, outfit);
+            let layout = Layout::fit(pet, info.rcWork, GetDpiForWindow(owner), buttons.len());
             let class = w!("BongoCat.RadialMenu");
             let instance = GetModuleHandleW(None)?.into();
             if RegisterClassW(&WNDCLASSW {
@@ -205,7 +186,7 @@ impl RadialMenu {
                 hwnd,
                 state: Box::new(State {
                     layout,
-                    buttons: items(presentation, poses, outfit),
+                    buttons,
                     sender,
                     started: Instant::now(),
                     progress: Cell::new(0.),

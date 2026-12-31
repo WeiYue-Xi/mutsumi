@@ -2,6 +2,36 @@
 
 use super::*;
 
+#[cfg(target_os = "windows")]
+#[gpui_kit::test]
+fn navigation_opens_api_panel_in_existing_settings(cx: &mut TestAppContext) {
+    struct Panel;
+    impl Render for Panel {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().id("api-test-panel").child("API").test_support()
+        }
+    }
+    let (view, visual) = settings_view(cx);
+    view.update(visual, |v, cx| {
+        v.snapshot = Some(crate::tests::snapshot(1, true, true));
+        let panel = cx.new(|_| Panel);
+        v.set_api_panel(panel.into(), cx);
+    });
+    visual.update(|w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("api-test-panel").is_none());
+    });
+    view.update(visual, |v, cx| v.show_api_page(cx));
+    visual.run_until_parked();
+    view.update(visual, |v, _| {
+        assert_eq!(v.navigation_memory.page_index(), 8)
+    });
+    visual.update(|w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("api-test-panel").is_some());
+    });
+}
+
 /// A model's behaviors are labelled by flattened position, not by the resource
 /// identity the package declares.
 ///

@@ -163,6 +163,8 @@ pub(super) struct Edge {
 }
 
 impl Edge {
+    const MIN_CANVAS_PX: u32 = 64;
+
     fn read(hwnd: HWND) -> Option<Self> {
         let mut pid = 0;
         // SAFETY: these queries copy into local storage, never retain a pointer
@@ -229,11 +231,14 @@ impl Edge {
 
     pub(super) fn scale(self, height: u32) -> f32 {
         // Leave a visible, draggable pet even with no gap above the window.
-        const MIN_CANVAS_PX: f32 = 64.0;
         let room = (self.top - self.monitor.top) as f32;
         (room / Self::above_sill(height) as f32)
-            .max(MIN_CANVAS_PX / height as f32)
+            .max(Self::MIN_CANVAS_PX as f32 / height as f32)
             .min(1.0)
+    }
+
+    fn has_seat_room(self, height: u32) -> bool {
+        self.top - self.monitor.top >= Self::above_sill(height.min(Self::MIN_CANVAS_PX))
     }
 
     fn place(self, pet: OverlayWindowBounds, fraction: f64) -> OverlayWindowBounds {
@@ -346,14 +351,16 @@ fn dropped_on(
 #[derive(Clone, Copy)]
 pub(super) struct SeatDrag {
     grip: POINT,
+    from_seat: bool,
     moved: bool,
     released: Option<POINT>,
 }
 
 impl SeatDrag {
-    pub(super) fn new(grip: POINT) -> Self {
+    pub(super) fn new(grip: POINT, from_seat: bool) -> Self {
         Self {
             grip,
+            from_seat,
             moved: false,
             released: None,
         }
@@ -483,7 +490,9 @@ impl WindowSeat {
     ) -> Result<(), OverlayError> {
         let pet = window.bounds()?;
         let free = drag.position(pet, point);
-        let next = if let Some(edge) = window._state.seat_edge
+        let next = if !drag.from_seat {
+            free
+        } else if let Some(edge) = window._state.seat_edge
             && let Some(slide) = edge.slide(free)
         {
             if drag.moved {
@@ -506,6 +515,9 @@ impl WindowSeat {
         }
         if drag.released.is_some() {
             window._state.seat_drag = None;
+            // Only a standing drag should search for a sill on release.
+            // Pulling away from a seat must never snap back in the same drag.
+            window._state.dropped = drag.moved && !drag.from_seat;
             window._state.daydream.touch();
             release_capture(window.hwnd);
         } else if let Some(live) = &mut window._state.seat_drag {
@@ -567,6 +579,17 @@ impl WindowSeat {
         foreground: HWND,
     ) -> Result<Option<IdlePose>, OverlayError> {
         let placement = target.and_then(|(edge, fraction)| {
+            // A snapped split-screen window can be restored (not IsZoomed)
+            // yet have no room above its title bar. Never jump to it on
+            // focus change. A deliberate drop or live seat can still fit
+            // down to the minimum scale as the user moves the window.
+            let following = window
+                ._state
+                .seat_edge
+                .is_some_and(|old| old.hwnd == edge.hwnd);
+            if !dropped && !following && !edge.has_seat_room(pet.height) {
+                return None;
+            }
             edge.exposed_position(pet, fraction)
                 .map(|next| (edge, fraction, next))
         });
@@ -682,6 +705,39 @@ mod tests {
                 Some(WPARAM(HTCAPTION as usize)),
                 Some(point),
             );
+        }
+    }
+
+    #[test]
+    fn standing_drag_updates_live_and_only_drops_after_real_travel() {
+        let mut window = hidden_pet();
+        window._state.live_pet_drag = true;
+        let mut seat = WindowSeat::default();
+        let start = window.bounds().unwrap();
+        for dx in [2, 68] {
+            mouse(&window, WM_NCLBUTTONDOWN, start.x + 50, start.y + 65);
+            let grip = window._state.seat_drag.unwrap();
+            seat.move_drag(
+                &mut window,
+                grip,
+                POINT {
+                    x: start.x + dx + 50,
+                    y: start.y + 65,
+                },
+                HWND::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                window.bounds().unwrap().x,
+                start.x + if dx > 3 { dx } else { 0 }
+            );
+            assert_eq!(window._state.last_bounds, Some(window.bounds().unwrap()));
+            assert!(!window._state.dropped);
+            mouse(&window, WM_LBUTTONUP, 50, 65);
+            seat.update(&mut window, Duration::from_secs(2), true, true)
+                .unwrap();
+            assert!(window._state.seat_drag.is_none());
+            assert_eq!(window._state.dropped, dx > 3);
         }
     }
 
@@ -930,6 +986,37 @@ mod tests {
             let mut seat = WindowSeat::default();
             let drop = Some((edge, 0.75));
             let now = Duration::from_secs(3);
+            // Minimize the old host and focus a split-screen window.
+            // Use the same real HWND for probing, with the work area
+            // starting at the window's top to simulate the split.
+            let flush = Edge {
+                monitor: RECT {
+                    top: edge.top,
+                    ..edge.monitor
+                },
+                ..edge
+            };
+            let mut auto = WindowSeat {
+                automatic: true,
+                ..Default::default()
+            };
+            let mut follow = |edge| {
+                let bounds = pet.bounds().unwrap();
+                auto.apply_target(&mut pet, now, bounds, Some((edge, 0.5)), false, host)
+                    .unwrap()
+            };
+            assert!(follow(flush).is_none());
+            assert!(follow(edge).is_some());
+            assert!(follow(flush).is_some());
+            assert!(
+                follow(Edge {
+                    hwnd: HWND::default(),
+                    ..flush
+                })
+                .is_none()
+            );
+            assert_eq!(pet.bounds().unwrap(), home);
+            assert!(pet._state.seat_edge.is_none());
             assert!(
                 seat.apply_target(&mut pet, now, home, drop, true, host)
                     .unwrap()

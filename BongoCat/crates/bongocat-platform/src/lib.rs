@@ -17,6 +17,11 @@ pub use model_source_picker::{ModelSourcePickerError, ModelSourcePickerOutcome};
 mod directory_opener;
 pub use directory_opener::{DirectoryOpenError, open_directory};
 
+#[cfg(target_os = "windows")]
+mod chat_credential;
+#[cfg(target_os = "windows")]
+pub use chat_credential::{CredentialError, read_chat_credential, write_chat_credential};
+
 mod clipboard;
 pub use clipboard::{ClipboardError, read_clipboard_text, write_clipboard_text};
 

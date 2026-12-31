@@ -41,6 +41,14 @@ impl RuntimeClient {
             .is_some_and(|input| input.daydream(generation, pose))
     }
 
+    /// Displacement during a direct pointer drag, in canvas heights, positive
+    /// right and down. Multiple moves before a frame are accumulated.
+    pub fn drag_pet_by(&self, generation: u64, delta: [f32; 2]) {
+        if let Some(walk) = &self.walk {
+            walk.drag_by(generation, delta);
+        }
+    }
+
     /// The window owner publishes its latest trip position. A stopped trip
     /// clears the slot without competing with reliable input on the queue.
     pub fn set_walk_sample(&self, sample: Option<WalkSample>) {

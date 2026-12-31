@@ -43,6 +43,8 @@ pub struct SystemMenu {
     // the status item stops using them.
     tray_icon: TrayIcon,
     #[cfg(target_os = "windows")]
+    bubble: std::cell::RefCell<Option<crate::radial_menu::ReplyBubble>>,
+    #[cfg(target_os = "windows")]
     radial: std::cell::RefCell<Option<crate::radial_menu::RadialMenu>>,
     #[cfg(target_os = "windows")]
     presentation: SystemMenuPresentation,
@@ -58,6 +60,8 @@ pub struct SystemMenu {
 
 struct NativeMenuItems {
     open_settings: MenuItem,
+    #[cfg(target_os = "windows")]
+    chat: MenuItem,
     #[cfg(target_os = "windows")]
     walk_right: MenuItem,
     toggle_overlay: CheckMenuItem,
@@ -112,6 +116,8 @@ impl NativeMenuItems {
                 presentation.walk_right_available,
                 None,
             ),
+            #[cfg(target_os = "windows")]
+            chat: MenuItem::with_id("bongocat.chat", &presentation.radial.chat, true, None),
             open_settings: MenuItem::with_id(
                 OPEN_SETTINGS_ID,
                 &presentation.open_settings,
@@ -167,6 +173,7 @@ impl NativeMenuItems {
     fn update(&self, presentation: &SystemMenuPresentation) {
         #[cfg(target_os = "windows")]
         {
+            self.chat.set_text(&presentation.radial.chat);
             self.walk_right.set_text(&presentation.walk_right);
             self.walk_right
                 .set_enabled(presentation.walk_right_available);
@@ -253,6 +260,8 @@ impl SystemMenu {
             #[cfg(target_os = "windows")]
             radial: Default::default(),
             #[cfg(target_os = "windows")]
+            bubble: Default::default(),
+            #[cfg(target_os = "windows")]
             presentation,
             menu,
             model_window,
@@ -297,6 +306,8 @@ impl SystemMenu {
     pub fn try_recv(&self) -> Option<SystemMenuAction> {
         #[cfg(target_os = "windows")]
         self.radial.borrow_mut().take_if(|menu| menu.closed());
+        #[cfg(target_os = "windows")]
+        self.bubble.borrow_mut().take_if(|bubble| !bubble.update());
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if let Some(action) = action_for_menu_id(&event.id) {
                 let _ = self.sender.send(action);
@@ -321,6 +332,21 @@ impl SystemMenu {
     }
 
     #[cfg(target_os = "windows")]
+    pub fn clear_reply(&self) {
+        self.bubble.borrow_mut().take();
+    }
+    #[cfg(target_os = "windows")]
+    pub fn show_reply(&self, window: &impl HasWindowHandle, answer: &str) {
+        self.clear_reply();
+        if self.radial.borrow().is_none()
+            && let Ok(handle) = window.window_handle()
+            && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            self.bubble
+                .replace(crate::radial_menu::ReplyBubble::open(handle, answer).ok());
+        }
+    }
+    #[cfg(target_os = "windows")]
     pub fn show_radial_menu(
         &self,
         window: &impl HasWindowHandle,
@@ -333,6 +359,7 @@ impl SystemMenu {
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
             return Err(SystemMenuError::UnsupportedWindowHandle);
         };
+        self.clear_reply();
         self.radial.borrow_mut().take();
         match crate::radial_menu::RadialMenu::open(
             handle,
@@ -452,7 +479,11 @@ fn append_menu_entries(
         }
         previous_was_separator = false;
         match entry {
-            MenuEntry::OpenSettings => append_item(menu, &items.open_settings)?,
+            MenuEntry::OpenSettings => {
+                append_item(menu, &items.open_settings)?;
+                #[cfg(target_os = "windows")]
+                append_item(menu, &items.chat)?;
+            }
             #[cfg(target_os = "windows")]
             MenuEntry::WalkRight => append_item(menu, &items.walk_right)?,
             MenuEntry::Separator => unreachable!("separator handled above"),
@@ -520,6 +551,8 @@ fn visibility_checked(overlay_visible: bool) -> bool {
 
 fn action_for_menu_id(id: &MenuId) -> Option<SystemMenuAction> {
     Some(match id.0.as_str() {
+        #[cfg(target_os = "windows")]
+        "bongocat.chat" => SystemMenuAction::OpenChat,
         OPEN_SETTINGS_ID => SystemMenuAction::OpenSettings,
         #[cfg(target_os = "windows")]
         WALK_RIGHT_ID => SystemMenuAction::WalkRight,

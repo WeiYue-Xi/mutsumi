@@ -8,7 +8,7 @@ use windows::Win32::{Graphics::Gdi::MonitorFromWindow, UI::Input::KeyboardAndMou
 
 const MIN_PAUSE: Duration = Duration::from_secs(15);
 const MAX_PAUSE: Duration = Duration::from_secs(45);
-const RIGHT_TRIP_DIP: f64 = 180.0;
+const MANUAL_TRIP_DIP: f64 = 180.0;
 const WALK_DIP_PER_SECOND: f64 = 43.5;
 
 fn pause_for(choice: u64) -> Duration {
@@ -67,8 +67,12 @@ impl Trip {
 enum Mode {
     #[default]
     Roaming,
-    RightRequested,
-    WalkingRight,
+    Requested {
+        right: bool,
+    },
+    Walking {
+        right: bool,
+    },
 }
 
 #[derive(Default, Debug)]
@@ -122,7 +126,11 @@ impl Walk {
     }
 
     pub(crate) fn request_right(&mut self) {
-        self.mode = Mode::RightRequested;
+        self.mode = Mode::Requested { right: true };
+    }
+
+    pub(crate) fn request_left(&mut self) {
+        self.mode = Mode::Requested { right: false };
     }
 
     pub(super) fn in_transit(&self) -> bool {
@@ -130,7 +138,7 @@ impl Walk {
     }
 
     pub(crate) fn requested(&self) -> bool {
-        matches!(self.mode, Mode::RightRequested | Mode::WalkingRight)
+        self.mode != Mode::Roaming
     }
 
     pub(crate) fn stop(&mut self, client: &RuntimeClient) {
@@ -208,16 +216,20 @@ impl Walk {
         lane: Lane,
         choose: impl FnOnce() -> u64,
     ) -> Option<OverlayWindowBounds> {
-        if self.mode == Mode::RightRequested {
-            // Start from the live window, including when interrupting a leftward
-            // trip. A blocked command must never make the pet turn left.
+        if let Mode::Requested { right } = self.mode {
+            // A blocked one-shot trip must never reverse itself at an edge.
             self.trip = None;
             self.expected = Some((bounds, lane));
-            if bounds.x >= lane.right || lane.right <= lane.left || lane.dpi == 0 {
+            let blocked = if right {
+                bounds.x >= lane.right
+            } else {
+                bounds.x <= lane.left
+            };
+            if blocked || lane.right <= lane.left || lane.dpi == 0 {
                 self.schedule_next(now);
                 return None;
             }
-            self.mode = Mode::WalkingRight;
+            self.mode = Mode::Walking { right };
             self.ready = now;
         } else if self.expected != Some((bounds, lane)) {
             // A move, resize, DPI change or display change cancels the old route.
@@ -231,8 +243,8 @@ impl Walk {
         let trip = self.trip.get_or_insert_with(|| {
             let choice = choose();
             let scale = f64::from(lane.dpi) / 96.0;
-            let distance_dip = if self.mode == Mode::WalkingRight {
-                RIGHT_TRIP_DIP
+            let distance_dip = if matches!(self.mode, Mode::Walking { .. }) {
+                MANUAL_TRIP_DIP
             } else {
                 (140 + choice % 221) as f64
             };
@@ -240,7 +252,9 @@ impl Walk {
             let margin = (40.0 * scale) as i32;
             // Autonomous trips start inward near an edge. The menu command
             // can use the remaining space right up to the edge.
-            let right = if self.mode == Mode::WalkingRight || bounds.x <= lane.left {
+            let right = if let Mode::Walking { right } = self.mode {
+                right
+            } else if bounds.x <= lane.left {
                 true
             } else if bounds.x >= lane.right {
                 false
@@ -317,6 +331,75 @@ pub(super) mod tests {
         validate_render_snapshot(&frame.resources, &frame.snapshot).unwrap();
         capture.overlay.renderer.sync_frame(&frame).unwrap();
         capture.overlay.draw_capturing(false).unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and stage atlas"]
+    fn hair_trails_a_drag_in_both_outfits_and_on_the_sill() {
+        use bongocat_runtime::{IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        let size = capture.overlay.window.bounds_for_scale(140).unwrap();
+        capture.overlay.resize(size).unwrap();
+        let n = size.height as usize;
+        let save = std::env::var_os("MUTSUMI_HAIR_PREVIEW");
+        for (name, stage, mirror) in [("uniform", false, false), ("stage", true, true)] {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: stage,
+                    mirror,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+            client.set_daydream(
+                generation,
+                stage.then_some(IdlePose::WindowSeat {
+                    elapsed: Duration::from_secs(2),
+                    music: None,
+                }),
+            );
+            let mut centers = Vec::new();
+            for (label, dx) in [("rest", 0.), ("right", 0.7), ("left", -1.)] {
+                if dx != 0. {
+                    client.drag_pet_by(generation, [dx, 0.]);
+                }
+                let frame = read_pose(&mut capture);
+                if let Some(dir) = &save {
+                    image::save_buffer(
+                        Path::new(dir).join(format!("hair-{name}-{label}.png")),
+                        frame.pixels(),
+                        n as u32,
+                        n as u32,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
+                let mut sum = 0usize;
+                let mut total = 0usize;
+                for (index, p) in frame.pixels().chunks_exact(4).enumerate() {
+                    let row = index / n;
+                    if (n * 57 / 100..n * 74 / 100).contains(&row)
+                        && p[3] > 180
+                        && p[1] > 130
+                        && p[1] > p[2]
+                    {
+                        sum += index % n;
+                        total += 1;
+                    }
+                }
+                assert!(total > n);
+                centers.push(sum as f32 / total as f32);
+            }
+            assert!(
+                centers[1] < centers[0] - 0.02 * n as f32
+                    && centers[2] > centers[0] + 0.02 * n as f32,
+                "{name}: {centers:?}"
+            );
+            thread::sleep(Duration::from_millis(1150));
+        }
+        capture.finish().unwrap();
     }
 
     #[test]
@@ -439,6 +522,7 @@ pub(super) mod tests {
                 assert!(!clock.blocks_seating(true));
                 let pose = clock.seated(
                     elapsed,
+                    true,
                     t > 12100,
                     IdlePose::WindowSeat {
                         elapsed,
@@ -516,6 +600,7 @@ pub(super) mod tests {
                     let pose = if seated {
                         Some(clock.seated(
                             now,
+                            true,
                             false,
                             IdlePose::WindowSeat {
                                 elapsed: now,
@@ -967,7 +1052,7 @@ pub(super) mod tests {
         assert_eq!(end.y, start.y);
         assert_eq!(
             end.x,
-            (start.x + (RIGHT_TRIP_DIP * f64::from(lane.dpi) / 96.0).round() as i32)
+            (start.x + (MANUAL_TRIP_DIP * f64::from(lane.dpi) / 96.0).round() as i32)
                 .min(lane.right)
         );
         assert_eq!(shoe_heights(&mut capture), rest);
@@ -1061,7 +1146,14 @@ pub(super) mod tests {
             } else {
                 assert!(matches!(
                     pose,
-                    Some(IdlePose::Guitar(Duration::ZERO) | IdlePose::Desk(Duration::ZERO))
+                    Some(
+                        IdlePose::Guitar(Duration::ZERO)
+                            | IdlePose::Desk(Duration::ZERO)
+                            | IdlePose::Juice {
+                                elapsed: Duration::ZERO,
+                                seat: None
+                            }
+                    )
                 ));
                 assert!(
                     walk.idle_pose(
@@ -1244,6 +1336,33 @@ pub(super) mod tests {
             assert_eq!(bounds, OverlayWindowBounds { x: end, ..start });
             assert!(!walk.requested());
             assert!(walk.trip.is_none());
+        }
+    }
+
+    #[test]
+    fn left_request_respects_dpi_and_stops_at_left_edge() {
+        for (x, dpi, end) in [
+            (-1200, 96, -1380),
+            (-1200, 144, -1470),
+            (LANE.left + 15, 96, LANE.left),
+            (LANE.left, 96, LANE.left),
+        ] {
+            let mut walk = Walk::default();
+            walk.request_left();
+            let lane = Lane { dpi, ..LANE };
+            let mut bounds = OverlayWindowBounds::new(x, 80, 280, 280);
+            for ms in (0..=4200).step_by(25) {
+                if !walk.requested() {
+                    break;
+                }
+                let next = walk
+                    .step(Duration::from_millis(ms), bounds, lane)
+                    .unwrap_or(bounds);
+                assert!((end..=bounds.x).contains(&next.x));
+                bounds = next;
+            }
+            assert_eq!(bounds.x, end);
+            assert!(!walk.requested());
         }
     }
 

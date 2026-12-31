@@ -25,6 +25,9 @@
     "app_system": {
       "title": "App e sistema"
     },
+    "api": {
+      "title": "Configurações de API"
+    },
     "about": {
       "title": "Sobre"
     },
@@ -39,6 +42,7 @@
       "auto_sit": "Sentar",
       "guitar": "Guitarra",
       "desk": "Pausa",
+      "chat": "Chat IA",
       "juice": "Suco",
       "right": "À direita",
       "roam": "Passear",

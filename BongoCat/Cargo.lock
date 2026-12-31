@@ -821,10 +821,12 @@ dependencies = [
  "embed-resource",
  "gpui-kit",
  "gpui-pre-reqwest-client",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "url",
  "zip 9.0.2",
 ]
 
@@ -1034,6 +1036,7 @@ dependencies = [
  "tray-icon",
  "url",
  "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

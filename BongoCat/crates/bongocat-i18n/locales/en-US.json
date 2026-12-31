@@ -25,6 +25,9 @@
     "app_system": {
       "title": "App & system"
     },
+    "api": {
+      "title": "API settings"
+    },
     "about": {
       "title": "About"
     },
@@ -39,6 +42,7 @@
       "auto_sit": "Auto sit",
       "guitar": "Guitar",
       "desk": "Rest",
+      "chat": "AI chat",
       "juice": "Juice",
       "right": "Go right",
       "roam": "Roam",

@@ -16,6 +16,10 @@
 //! protocol, `product_windows` the product's windows, and the rest one concern
 //! each.
 
+#[cfg(target_os = "windows")]
+mod ai;
+#[cfg(target_os = "windows")]
+mod ai_service;
 #[cfg(test)]
 mod binary_tests;
 mod dev_plugins;
@@ -1109,6 +1113,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         Ok(true)
                     }),
+                    #[cfg(target_os = "windows")]
+                    SystemMenuAction::OpenChat => cx.update(|cx| ai::open(cx).map(|_| true)),
                     SystemMenuAction::CheckForUpdates => cx.update(|cx| {
                         open_update_window_and_check(cx);
                         Ok(true)

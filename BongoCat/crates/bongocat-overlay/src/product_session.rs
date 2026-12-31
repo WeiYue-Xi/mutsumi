@@ -207,7 +207,34 @@ impl ProductOverlaySession {
     /// session still owns all placement, capture and visibility checks.
     #[cfg(target_os = "windows")]
     pub fn walk_right(&mut self) {
+        self.inner.overlay.window._state.daydream.touch();
         self.inner.walk.request_right();
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn walk_left(&mut self) {
+        self.inner.overlay.window._state.daydream.touch();
+        self.inner.walk.request_left();
+    }
+
+    /// A response can only act on the same visible pet, before any newer gesture.
+    #[cfg(target_os = "windows")]
+    pub fn pet_interaction(&self) -> Option<(u64, u64)> {
+        if !self.supports_daydream() {
+            return None;
+        }
+        self.inner.pet_interaction()
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn stop_pet_action(&mut self) {
+        self.inner.walk.stop(&self.inner.runtime_client);
+        let clock = &mut self.inner.overlay.window._state.daydream;
+        clock.touch();
+        clock.reset();
+        self.inner
+            .runtime_client
+            .set_daydream(self.model_generation(), None);
     }
 
     #[cfg(target_os = "windows")]

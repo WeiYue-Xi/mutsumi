@@ -25,6 +25,9 @@
     "app_system": {
       "title": "앱 및 시스템"
     },
+    "api": {
+      "title": "API 설정"
+    },
     "about": {
       "title": "정보"
     },
@@ -39,6 +42,7 @@
       "auto_sit": "자동 앉기",
       "guitar": "기타",
       "desk": "쉬기",
+      "chat": "AI 채팅",
       "juice": "주스",
       "right": "오른쪽",
       "roam": "산책",
