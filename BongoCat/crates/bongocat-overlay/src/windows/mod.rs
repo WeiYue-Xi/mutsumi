@@ -9,7 +9,9 @@
 mod auto_walk;
 mod cover_capture;
 mod daydream;
+mod garden;
 mod geometry;
+mod hit_region;
 mod pipelines;
 mod renderer;
 mod session;
@@ -21,6 +23,7 @@ mod thread_settle;
 mod wheel_zoom;
 mod window;
 mod window_proc;
+mod window_seat;
 
 // Every module reaches its neighbours through this one prelude rather than
 // naming each of them: the adapter's items are one vocabulary, and a list per

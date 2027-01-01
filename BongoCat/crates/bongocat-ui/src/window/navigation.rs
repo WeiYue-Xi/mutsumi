@@ -20,6 +20,8 @@ pub(super) enum SettingsNavigationPage {
     Shortcuts,
     Plugins,
     AppSystem,
+    #[cfg(target_os = "windows")]
+    Api,
     About,
 }
 
@@ -79,11 +81,13 @@ impl SettingsNavigationPage {
             Self::Shortcuts => 5,
             Self::AppSystem => 7,
             Self::Plugins => 6,
-            Self::About => 8,
+            #[cfg(target_os = "windows")]
+            Self::Api => 8,
+            Self::About => 8 + cfg!(target_os = "windows") as usize,
         }
     }
 
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 9 + cfg!(target_os = "windows") as usize] = [
         Self::Appearance,
         Self::ModelLibrary,
         Self::ModelBehavior,
@@ -92,6 +96,8 @@ impl SettingsNavigationPage {
         Self::Shortcuts,
         Self::Plugins,
         Self::AppSystem,
+        #[cfg(target_os = "windows")]
+        Self::Api,
         Self::About,
     ];
 
@@ -104,6 +110,8 @@ impl SettingsNavigationPage {
             Self::InputInteraction => "navigation.input_interaction.title",
             Self::Shortcuts => "navigation.shortcuts.title",
             Self::AppSystem => "navigation.app_system.title",
+            #[cfg(target_os = "windows")]
+            Self::Api => "navigation.api.title",
             Self::About => "navigation.about.title",
             Self::Plugins => "navigation.plugins.title",
         }
@@ -123,6 +131,8 @@ impl SettingsNavigationPage {
             Self::Shortcuts => IconName::Keyboard,
             Self::AppSystem => IconName::Cog,
             Self::Plugins => IconName::Package,
+            #[cfg(target_os = "windows")]
+            Self::Api => IconName::KeyRound,
             Self::About => IconName::Info,
         }
     }
@@ -177,6 +187,8 @@ impl SettingsNavigationPage {
                 "System icons",
                 "系统图标",
             ],
+            #[cfg(target_os = "windows")]
+            Self::Api => &["API", "DeepSeek", "Ollama", "AI 聊天"],
             Self::About => &["About BongoCat", "关于 BongoCat"],
         }
     }
@@ -234,6 +246,8 @@ mod tests {
                 SettingsNavigationPage::Shortcuts,
                 SettingsNavigationPage::Plugins,
                 SettingsNavigationPage::AppSystem,
+                #[cfg(target_os = "windows")]
+                SettingsNavigationPage::Api,
                 SettingsNavigationPage::About,
             ]
         );

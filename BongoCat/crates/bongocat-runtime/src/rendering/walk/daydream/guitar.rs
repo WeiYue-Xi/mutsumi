@@ -18,15 +18,26 @@ pub(super) struct Playing {
     fret: f32,
     time: f32,
     pub(super) weight: f32,
+    pub(super) hug: Option<hug::Hug>,
 }
 
 impl Playing {
     pub(super) fn for_pose(pose: IdlePose) -> Option<Self> {
-        let (elapsed, blend) = match pose {
-            IdlePose::Music { elapsed, blend } => (elapsed, blend),
-            IdlePose::Guitar(t) => (t, t.min(crate::DAYDREAM_DURATION.saturating_sub(t))),
-            IdlePose::Desk(_) => return None,
-        };
+        if let IdlePose::ChairHug(elapsed) = pose {
+            let hug = hug::Hug::at(elapsed);
+            let (sin, cos) = hug.angle.sin_cos();
+            return Some(Self {
+                sin,
+                cos,
+                nod: 0.,
+                stroke: 0.,
+                fret: 0.,
+                time: 0.,
+                weight: hug.weight,
+                hug: Some(hug),
+            });
+        }
+        let (elapsed, blend) = pose.guitar_timing()?;
         // Keep the phases small even when music has played for hours.
         let seconds = elapsed.as_secs_f64();
         let beat = ((seconds % 4.) as f32 - 0.40) * TAU * 1.75;
@@ -38,6 +49,7 @@ impl Playing {
             sin,
             cos,
             nod,
+            hug: None,
             stroke: (beat + 0.2 * (2.0 * beat).sin()).sin(),
             fret: 202. + 35. * shift(1.31) - 48. * shift(2.42) + 29. * shift(3.61)
                 - 16. * shift(4.25),
@@ -47,13 +59,19 @@ impl Playing {
     }
 
     fn point(&self, x: f32, y: f32) -> [f32; 2] {
+        let [bx, by] = self
+            .hug
+            .map_or([-0.109, -0.154 + 0.003 * self.nod], |hug| hug.bridge());
         [
-            -0.109 + SCALE * (x * self.cos - y * self.sin),
-            -0.154 + 0.003 * self.nod + SCALE * (x * self.sin + y * self.cos),
+            bx + SCALE * (x * self.cos - y * self.sin),
+            by + SCALE * (x * self.sin + y * self.cos),
         ]
     }
 
     pub(super) fn head(&self, x: f32, y: f32) -> [f32; 2] {
+        if let Some(hug) = self.hug {
+            return hug.head(x, y);
+        }
         let (sin, cos) = (0.045 + 0.035 * self.nod).sin_cos();
         [
             x * cos - (y - 0.074) * sin,
@@ -62,6 +80,9 @@ impl Playing {
     }
 
     pub(super) fn arm(&self, length: f32, width: f32, side: f32) -> [f32; 2] {
+        if let Some(hug) = self.hug {
+            return hug.arm(length, width, side);
+        }
         let picking = side < 0.;
         let (elbow, palm, angle) = if picking {
             (
@@ -109,6 +130,11 @@ impl Playing {
             mesh.dynamic_flags.vertex_positions_changed = true;
             mesh.dynamic_flags.opacity_changed = true;
             if mesh.render_order >= NOTE {
+                if self.hug.is_some() {
+                    mesh.visible = false;
+                    mesh.opacity = 0.;
+                    continue;
+                }
                 let i = mesh.render_order - NOTE;
                 let phase = (self.time / 1.42 + i as f32 * 0.51).fract();
                 let side = if i == 0 { -1. } else { 1. };

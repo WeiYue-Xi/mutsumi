@@ -416,11 +416,25 @@ pub struct HudConsumer {
 #[derive(Default)]
 struct HudSlot {
     pending: Option<HudLayer>,
+    focus_running: bool,
+    focus_completed: u64,
     published: u64,
     consumed: u64,
 }
 
 impl HudProducer {
+    /// Keep completion edges even when several display frames are coalesced.
+    pub fn update_focus(&self, running: bool, finished: bool) {
+        let mut slot = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.focus_running && finished {
+            slot.focus_completed = slot.focus_completed.saturating_add(1);
+        }
+        slot.focus_running = running;
+    }
+
     /// Publish the newest composed layer, replacing one the consumer has not
     /// taken yet: a panel that arrives late is a panel nobody looks at.
     pub fn publish(&self, layer: HudLayer) {
@@ -434,6 +448,14 @@ impl HudProducer {
 }
 
 impl HudConsumer {
+    pub fn focus_progress(&self) -> (bool, u64) {
+        let slot = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (slot.focus_running, slot.focus_completed)
+    }
+
     /// Take the newest layer, if one has arrived since the last call.
     pub fn take_latest(&self) -> Option<HudLayer> {
         let mut slot = self

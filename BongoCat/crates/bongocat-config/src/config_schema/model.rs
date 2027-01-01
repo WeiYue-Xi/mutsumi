@@ -9,6 +9,10 @@
 
 use super::*;
 
+fn auto_sit_default() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(any(test, feature = "schema-generation"), derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -22,6 +26,11 @@ pub struct ModelConfig {
     /// Editable metadata for the models shipped by the build.
     pub built_in_models: Vec<BuiltInModelMetadata>,
     pub mirror: bool,
+    /// Use the stage outfit when the active model supplies the matching rig.
+    #[serde(default)]
+    pub mutsumi_stage_outfit: bool,
+    #[serde(default = "auto_sit_default")]
+    pub mutsumi_auto_sit: bool,
     /// Whether the model's pointer tracking runs backwards along the X axis.
     ///
     /// This flips the pointer's X and Z parameters together: Z is the roll that

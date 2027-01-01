@@ -34,6 +34,12 @@ pub(crate) struct OverlayWindow {
 }
 
 pub(crate) struct OverlayWindowState {
+    pub(super) seat_edge: Option<window_seat::Edge>,
+    pub(super) live_pet_drag: bool,
+    pub(super) seat_drag: Option<window_seat::SeatDrag>,
+    pub(super) moving: bool,
+    pub(super) dropped: bool,
+    pub(super) hit_region: hit_region::HitRegion,
     pub(crate) wheel: wheel_zoom::WheelZoom,
     pub(crate) daydream: daydream::DaydreamClock,
     pub(crate) window_mode: bool,
@@ -133,6 +139,12 @@ impl OverlayWindow {
         let initial_x = bounds.map_or(cursor.x, |value| value.x);
         let initial_y = bounds.map_or(cursor.y, |value| value.y);
         let mut state = Box::new(OverlayWindowState {
+            seat_edge: None,
+            live_pet_drag: false,
+            seat_drag: None,
+            moving: false,
+            dropped: false,
+            hit_region: Default::default(),
             wheel: Default::default(),
             daydream: Default::default(),
             window_mode: options.window_mode,

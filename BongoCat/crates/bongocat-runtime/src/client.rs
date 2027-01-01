@@ -21,6 +21,12 @@ pub struct RuntimeClient {
 }
 
 impl RuntimeClient {
+    pub fn supports_outfit(&self, generation: u64) -> bool {
+        self.walk
+            .as_ref()
+            .is_some_and(|input| input.supports_outfit(generation))
+    }
+
     pub fn supports_daydream(&self, generation: u64) -> bool {
         self.walk
             .as_ref()
@@ -33,6 +39,14 @@ impl RuntimeClient {
         self.walk
             .as_ref()
             .is_some_and(|input| input.daydream(generation, pose))
+    }
+
+    /// Displacement during a direct pointer drag, in canvas heights, positive
+    /// right and down. Multiple moves before a frame are accumulated.
+    pub fn drag_pet_by(&self, generation: u64, delta: [f32; 2]) {
+        if let Some(walk) = &self.walk {
+            walk.drag_by(generation, delta);
+        }
     }
 
     /// The window owner publishes its latest trip position. A stopped trip

@@ -75,7 +75,9 @@ fn hover_hide_hit_tests_the_pointer_position_rather_than_the_model_position() {
         hover: PointerHoverHide::default(),
         idle: IdleHide::default(),
         placement: OverlayPlacementConstraint::default(),
+        seat: Default::default(),
         walk: auto_walk::Walk::default(),
+        garden: Default::default(),
         music: None,
         session_started: Instant::now(),
     };
@@ -114,10 +116,43 @@ fn hover_hide_hit_tests_the_pointer_position_rather_than_the_model_position() {
         "the pointer is over the window even though the model follows a position outside it"
     );
 
+    // Advance the fade without sleeping. A fully transparent hover must not
+    // stop the action, even on the first frame after the pointer leaves.
+    session
+        .overlay
+        .window
+        ._state
+        .daydream
+        .play_now(Duration::ZERO, crate::PetAction::Juice);
+    session.session_started -= Duration::from_secs(1);
     session
         .update_hover_presentation(
             session.options,
-            Some(observation(off_window, over_window, 1)),
+            Some(observation(over_window, off_window, 1)),
+            None,
+            0,
+            PressedModifiers::NONE,
+            true,
+        )
+        .unwrap();
+    assert_eq!(session.overlay.applied_alpha, 0.0);
+    assert!(session.overlay.applied_click_through);
+    assert!(session.pet_active(true, false));
+    assert!(!session.pet_active(false, false));
+    assert!(!session.pet_active(true, true));
+    let active = session.pet_active(true, false);
+    let _ =
+        session
+            .overlay
+            .window
+            ._state
+            .daydream
+            .pose(Duration::from_secs(1), active, active, false);
+
+    session
+        .update_hover_presentation(
+            session.options,
+            Some(observation(off_window, over_window, 2)),
             None,
             0,
             PressedModifiers::NONE,
@@ -127,6 +162,21 @@ fn hover_hide_hit_tests_the_pointer_position_rather_than_the_model_position() {
     assert!(
         !session.hover.hidden(),
         "the pointer left the window even though the model follows a position inside it"
+    );
+    assert!(!session.overlay.applied_click_through);
+    let active = session.pet_active(true, false);
+    let elapsed = Duration::from_secs(2);
+    assert_eq!(
+        session
+            .overlay
+            .window
+            ._state
+            .daydream
+            .pose(elapsed, active, active, false),
+        Some(bongocat_runtime::IdlePose::Juice {
+            elapsed,
+            seat: None
+        })
     );
 
     runtime.shutdown(RUNTIME_TIMEOUT).unwrap();
@@ -198,7 +248,9 @@ fn window_mode_numeric_scale_uses_model_size_instead_of_saved_geometry() {
         hover: PointerHoverHide::default(),
         idle: IdleHide::default(),
         placement: OverlayPlacementConstraint::default(),
+        seat: Default::default(),
         walk: auto_walk::Walk::default(),
+        garden: Default::default(),
         music: None,
         session_started: Instant::now(),
     };

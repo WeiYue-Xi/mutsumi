@@ -16,6 +16,10 @@
 //! protocol, `product_windows` the product's windows, and the rest one concern
 //! each.
 
+#[cfg(target_os = "windows")]
+mod ai;
+#[cfg(target_os = "windows")]
+mod ai_service;
 #[cfg(test)]
 mod binary_tests;
 mod dev_plugins;
@@ -1095,28 +1099,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         cx.update(|cx| ensure_settings_window(cx).map(|_| true))
                     }
                     #[cfg(target_os = "windows")]
-                    SystemMenuAction::OpenFullMenu => cx.update(|cx| {
-                        if let Some(coordinator) = cx.try_global::<ProductCoordinator>()
-                            && let Some(menu) = coordinator.system_menu.as_ref()
-                            && let Some(overlay) = coordinator.overlay.borrow().as_ref()
-                        {
-                            menu.show_context_menu_for_window(overlay).map_err(|error| error.to_string())?;
-                        }
-                        Ok(true)
-                    }),
-                    #[cfg(target_os = "windows")]
-                    SystemMenuAction::WalkRight | SystemMenuAction::PlayGuitar | SystemMenuAction::RestAtDesk => cx.update(|cx| {
+                    SystemMenuAction::WalkRight | SystemMenuAction::PlayGuitar | SystemMenuAction::DrinkJuice | SystemMenuAction::RestAtDesk => cx.update(|cx| {
                         if let Some(coordinator) = cx.try_global::<ProductCoordinator>()
                             && let Some(overlay) = coordinator.overlay.borrow_mut().as_mut()
                         {
-                            if action == SystemMenuAction::WalkRight {
-                                overlay.walk_right();
-                            } else {
-                                overlay.play_daydream(action == SystemMenuAction::PlayGuitar);
+                            use bongocat_overlay::PetAction;
+                            match action {
+                                SystemMenuAction::WalkRight => overlay.walk_right(),
+                                SystemMenuAction::PlayGuitar => overlay.play_daydream(PetAction::Guitar),
+                                SystemMenuAction::DrinkJuice => overlay.play_daydream(PetAction::Juice),
+                                _ => overlay.play_daydream(PetAction::Desk),
                             }
                         }
                         Ok(true)
                     }),
+                    #[cfg(target_os = "windows")]
+                    SystemMenuAction::OpenChat => cx.update(|cx| ai::open(cx).map(|_| true)),
                     SystemMenuAction::CheckForUpdates => cx.update(|cx| {
                         open_update_window_and_check(cx);
                         Ok(true)
@@ -1407,7 +1405,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .borrow()
                             .as_ref()
                             .ok_or(bongocat_platform::SystemMenuError::WindowHandleUnavailable)
-                            .and_then(|overlay| menu.show_radial_menu(overlay, overlay.supports_daydream()));
+                            .and_then(|overlay| menu.show_radial_menu(overlay, overlay.supports_daydream(), overlay.stage_outfit()));
                         if let Err(error) = result {
                             frame_application_log.record(
                                 ApplicationLogEvent::new(ApplicationLogCode::ServiceFailed)

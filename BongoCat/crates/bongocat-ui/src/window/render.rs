@@ -1684,6 +1684,26 @@ impl Render for SettingsView {
             ))
             .group(plugins_group);
 
+        #[cfg(target_os = "windows")]
+        let api_page = SettingPage::new(SettingsNavigationPage::Api.title(language))
+            .icon(SettingsNavigationPage::Api.icon())
+            .title_suffix(page_reporter(
+                SettingsNavigationPage::Api,
+                navigation_memory.clone(),
+            ))
+            .group(
+                SettingGroup::new().variant(GroupBoxVariant::Normal).item(
+                    SettingItem::render({
+                        let panel = self.api_panel.clone();
+                        move |_: &RenderOptions, _: &mut Window, _: &mut App| {
+                            div().w_full().children(panel.clone()).into_any_element()
+                        }
+                    })
+                    .keywords(
+                        SettingsNavigationPage::Api.search_keywords(language, std::iter::empty()),
+                    ),
+                ),
+            );
         let about_page = SettingPage::new(SettingsNavigationPage::About.title(language))
             .icon(SettingsNavigationPage::About.icon())
             .title_suffix(page_reporter(
@@ -1698,7 +1718,11 @@ impl Render for SettingsView {
                 self.request_update.clone(),
             ));
 
-        let settings = Settings::new("bongocat-settings")
+        #[cfg(target_os = "windows")]
+        let settings = Settings::new(("bongocat-settings", self.api_jump));
+        #[cfg(not(target_os = "windows"))]
+        let settings = Settings::new("bongocat-settings");
+        let settings = settings
             .sidebar_width(px(220.0))
             .default_selected_index(SelectIndex {
                 page_ix: self.navigation_memory.page_index(),
@@ -1714,6 +1738,8 @@ impl Render for SettingsView {
                 shortcuts_page,
                 plugins_page,
                 app_system_page,
+                #[cfg(target_os = "windows")]
+                api_page,
                 about_page,
             ]);
         let model_drag_overlay = self.model_drag.map(|state| {

@@ -119,6 +119,8 @@ pub struct SettingsModelBehaviorBinding {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SettingsModelSettings {
     pub mirror: bool,
+    pub mutsumi_stage_outfit: bool,
+    pub mutsumi_auto_sit: bool,
     pub mirror_pointer_tracking_horizontal: bool,
     pub mirror_pointer_tracking_vertical: bool,
     pub ignore_keyboard: bool,

@@ -11,8 +11,79 @@ const INK: [u8; 3] = [46, 34, 38];
 const SKIN: [u8; 3] = [255, 239, 230];
 const SHADE: [u8; 3] = [240, 195, 181];
 
+const TURN: f32 = 0.36;
+
 pub(super) fn turned(weight: f32) -> bool {
-    weight >= 0.36
+    weight >= TURN
+}
+
+// The window host places the sill 70% down the canvas. Work in outfit
+// coordinates until the final bonnet scale, which is anchored at the soles.
+#[derive(Clone, Copy)]
+pub(super) struct Support {
+    wrist_y: f32,
+    contact: f32,
+}
+
+impl Support {
+    pub(super) fn new(scale: Option<f32>, weight: f32) -> Option<Self> {
+        let scale = scale?;
+        (!turned(weight)).then(|| Self {
+            wrist_y: (0.475 - 0.20) / scale - 0.475 + 0.031,
+            contact: 1. - smooth(weight / TURN),
+        })
+    }
+
+    fn sleeve(self, [x, y]: [f32; 2], side: f32) -> [f32; 2] {
+        let [length, width] = sleeve_coordinates(x, y, side);
+        let t = length / CUFF;
+        let elbow = 4. * t * (1. - t);
+        let angle = 0.59 - 0.28 * smooth(t.clamp(0., 1.));
+        let (s, c) = angle.sin_cos();
+        let reach = smooth(((length + 0.012) / 0.055).clamp(0., 1.));
+        let target = [
+            side * (0.074 + 0.115 * t + 0.008 * elbow + width * c),
+            0.04 + (self.wrist_y - 0.038) * t + width * s,
+        ];
+        [x + (target[0] - x) * reach, y + (target[1] - y) * reach]
+    }
+
+    fn hand(self, [length, width]: [f32; 2], side: f32, wrist: [f32; 2]) -> [f32; 2] {
+        // The heel rests on top, with the fingertips curling over the lip.
+        // Bring the fingers together and turn them out as the hand rises.
+        let lift = 1. - self.contact;
+        let curl = (length - 32.).max(0.);
+        let spread = 1.16 + 0.32 * (length / 65.).clamp(0., 1.);
+        let outward = 0.60 * length - 0.43 * curl - width * spread;
+        let down = 0.91 * length - 0.42 * curl + 0.13 * width;
+        [
+            wrist[0] + side * 0.001 * (outward + (0.56 * length - 0.48 * width - outward) * lift),
+            wrist[1] - 0.001 * (down + (0.83 * length + 0.32 * width - down) * lift),
+        ]
+    }
+}
+
+pub(super) fn sleeve_point(
+    point: [f32; 2],
+    side: f32,
+    weight: f32,
+    playing: Option<&guitar::Playing>,
+    sip: Option<&juice::Sip>,
+    support: Option<Support>,
+) -> [f32; 2] {
+    let posed = if let Some(s) = sip {
+        s.arm(point, side)
+    } else if weight == 0. {
+        point
+    } else {
+        arm_position(point, side, weight, playing)
+    };
+    if let Some(brace) = support {
+        let planted = brace.sleeve(point, side);
+        std::array::from_fn(|i| posed[i] + (planted[i] - point[i]) * brace.contact)
+    } else {
+        posed
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -23,7 +94,7 @@ enum Grip {
 }
 
 pub(super) struct Hands {
-    sleeves: [[DrawableSnapshot; 2]; 2],
+    pub(super) sleeves: [[DrawableSnapshot; 2]; 2],
     art: Vec<(Grip, f32, DrawableSnapshot)>,
 }
 
@@ -72,26 +143,33 @@ impl Hands {
         snapshot: &mut RenderSnapshot,
         pose: Option<IdlePose>,
         playing: Option<&guitar::Playing>,
+        sip: Option<&juice::Sip>,
+        seat_scale: Option<f32>,
     ) {
+        let hugging = playing.is_some_and(|g| g.hug.is_some());
         let weight = match (pose, playing) {
             (_, Some(g)) => g.weight,
             (Some(IdlePose::Desk(t)), _) => Lean::at(t).weight,
-            _ => 0.,
+            _ => sip.map_or(0., |s| s.weight),
         };
+        let support = Support::new(seat_scale, weight);
+        let clipped = turned(weight) || support.is_some();
         for (sleeve, side) in self.sleeves.iter().zip([-1., 1.]) {
             for (part, forearm) in sleeve.iter().zip([false, true]) {
                 let mut mesh = part.clone();
-                mesh.dynamic_flags.vertex_positions_changed = turned(weight);
+                mesh.dynamic_flags.vertex_positions_changed = clipped;
                 mesh.dynamic_flags.visibility_changed = true;
-                if turned(weight) {
+                if clipped {
                     mesh.visible = true;
                     // Keep the cap beneath the collar and front hair. Only the
                     // distal sleeve crosses the torso to reach the instrument.
-                    if forearm && (playing.is_none() || side < 0.) {
+                    if hugging && forearm {
+                        mesh.render_order = hug::sleeve_order(side);
+                    } else if forearm && (support.is_some() || playing.is_none() || side < 0.) {
                         mesh.render_order = HANDS + 8;
                     }
                     for v in &mut mesh.vertices {
-                        v.position = arm_position(v.position, side, weight, playing);
+                        v.position = sleeve_point(v.position, side, weight, playing, sip, support);
                     }
                 }
                 snapshot.drawables.push(mesh);
@@ -99,7 +177,19 @@ impl Hands {
         }
         for (grip, side, part) in &self.art {
             let mut mesh = part.clone();
-            if turned(weight) && (*grip == Grip::Desk) == playing.is_none() {
+            if let Some(brace) = support
+                && *grip == Grip::Desk
+            {
+                mesh.visible = true;
+                mesh.dynamic_flags.vertex_positions_changed = true;
+                let wrist = sleeve_point(cuff(*side), *side, weight, playing, sip, support);
+                for v in &mut mesh.vertices {
+                    v.position = brace.hand(v.position, *side, wrist);
+                }
+            } else if sip.is_none()
+                && turned(weight)
+                && (*grip == Grip::Desk) == (playing.is_none() || hugging)
+            {
                 mesh.visible = true;
                 mesh.dynamic_flags.vertex_positions_changed = true;
                 let frame = Wrist::new(*side, weight, playing);
@@ -113,7 +203,7 @@ impl Hands {
 }
 
 // Use identical edge intersections and UVs on both sides of the cut.
-fn clip_sleeve(
+pub(super) fn clip_sleeve(
     arm: &DrawableSnapshot,
     side: f32,
     cut: f32,
@@ -152,6 +242,13 @@ fn clip_sleeve(
     (!mesh.indices.is_empty()).then_some(mesh)
 }
 
+fn cuff(side: f32) -> [f32; 2] {
+    [
+        side * (0.074 + 0.56 * CUFF - 0.83 * 0.006),
+        0.04 - 0.83 * CUFF - 0.56 * 0.006,
+    ]
+}
+
 struct Wrist {
     center: [f32; 2],
     along: [f32; 2],
@@ -161,15 +258,7 @@ impl Wrist {
     fn new(side: f32, weight: f32, playing: Option<&guitar::Playing>) -> Self {
         // Follow the actual cuff centre. Rotate the hand as a unit, rather
         // than shrinking it when the fretting arm reverses direction.
-        let center = arm_position(
-            [
-                side * (0.074 + 0.56 * CUFF - 0.83 * 0.006),
-                0.04 - 0.83 * CUFF - 0.56 * 0.006,
-            ],
-            side,
-            weight,
-            playing,
-        );
+        let center = arm_position(cuff(side), side, weight, playing);
         let target = if let Some(g) = playing {
             let [x, y] = g.arm(0.184, -0.006, side);
             let [u, v] = g.arm(CUFF, -0.006, side);
@@ -196,7 +285,7 @@ impl Wrist {
     }
 }
 
-fn stroke(mesh: &mut DrawableSnapshot, [x, y]: [f32; 2], [u, v]: [f32; 2], radius: f32) {
+pub(super) fn stroke(mesh: &mut DrawableSnapshot, [x, y]: [f32; 2], [u, v]: [f32; 2], radius: f32) {
     let half = (u - x).hypot(v - y) * 0.5;
     oval(
         mesh,
@@ -330,6 +419,28 @@ fn draw_hand(grip: Grip, first: usize, texture: TextureId, parts: &mut Vec<Drawa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_hands_land_at_the_sill_and_release_for_props() {
+        assert!(Support::new(None, 0.).is_none());
+        for scale in [1., STAGE_SCALE] {
+            let brace = Support::new(Some(scale), 0.).unwrap();
+            assert!(Support::new(Some(scale), TURN).is_none());
+            for side in [-1., 1.] {
+                let wrist = brace.sleeve(cuff(side), side);
+                let screen_y = |length| {
+                    let [_, y] = brace.hand([length, 0.], side, wrist);
+                    0.975 - (y + 0.475) * scale
+                };
+                assert!(screen_y(0.) < 0.68);
+                assert!((screen_y(34.) - 0.70).abs() < 0.003);
+                assert!((0.71..0.73).contains(&screen_y(64.)));
+                let thumb = brace.hand([41., 28.], side, wrist);
+                let little = brace.hand([51., -19.], side, wrist);
+                assert!(side * thumb[0] > 0.15 && side * little[0] > side * thumb[0]);
+            }
+        }
+    }
 
     fn arm_triangle() -> DrawableSnapshot {
         let mut arm = props::mesh(0, TextureId::new(0), 0, INK);

@@ -25,6 +25,9 @@
     "app_system": {
       "title": "应用与系统"
     },
+    "api": {
+      "title": "API 设置"
+    },
     "about": {
       "title": "关于"
     },
@@ -35,14 +38,18 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "换装",
+      "auto_sit": "自动坐窗沿",
       "guitar": "弹吉他",
       "desk": "趴桌",
+      "chat": "AI 聊天",
+      "juice": "喝果汁",
       "right": "向右走",
       "roam": "自主散步",
       "pin": "置顶",
       "hide": "隐藏",
       "settings": "设置",
-      "more": "更多"
+      "quit": "退出"
     },
     "title": "BongoCat",
     "walk_right": "向右走",

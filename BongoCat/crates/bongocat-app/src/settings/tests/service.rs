@@ -541,6 +541,8 @@ fn service_orders_updates_persists_them_and_stops_runtime() {
         .expect("enable motion audio");
     let model_settings = bongocat_ui_protocol::SettingsModelSettings {
         mirror: true,
+        mutsumi_stage_outfit: true,
+        mutsumi_auto_sit: false,
         mirror_pointer_tracking_horizontal: true,
         mirror_pointer_tracking_vertical: true,
         ignore_keyboard: true,
@@ -612,6 +614,7 @@ fn service_orders_updates_persists_them_and_stops_runtime() {
     assert!(persisted.contains("\"stick_dead_zone\": 0.2"));
     assert!(persisted.contains("\"trigger_dead_zone\": 0.1"));
     assert!(persisted.contains("\"maximum_fps\": 120"));
+    assert!(persisted.contains("\"mutsumi_auto_sit\": false"));
     assert!(persisted.contains("\"random_behavior\": {"));
     assert!(persisted.contains("\"mode\": \"motions\""));
     assert!(persisted.contains("\"interval_seconds\": 9"));
@@ -625,6 +628,8 @@ fn service_orders_updates_persists_them_and_stops_runtime() {
         restarted.runtime_client().snapshot().model_settings,
         ModelSettings {
             mirror: true,
+            mutsumi_stage_outfit: true,
+            mutsumi_auto_sit: false,
             mirror_pointer_tracking_horizontal: true,
             mirror_pointer_tracking_vertical: true,
             ignore_keyboard: true,
@@ -764,6 +769,8 @@ fn service_rejects_stale_direct_settings_without_mutating_runtime_or_config() {
             initial_config_revision,
             bongocat_ui_protocol::SettingsModelSettings {
                 mirror: true,
+                mutsumi_stage_outfit: true,
+                mutsumi_auto_sit: false,
                 mirror_pointer_tracking_horizontal: true,
                 mirror_pointer_tracking_vertical: false,
                 ignore_keyboard: false,
@@ -783,7 +790,7 @@ fn service_rejects_stale_direct_settings_without_mutating_runtime_or_config() {
     assert_eq!(after_stale_model_settings.revision, committed.revision);
     assert_eq!(
         after_stale_model_settings.model_settings,
-        bongocat_ui_protocol::SettingsModelSettings::default()
+        committed.model_settings
     );
     assert_eq!(
         std::fs::read(&config_path).expect("preserved committed config"),

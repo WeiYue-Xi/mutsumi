@@ -18,6 +18,70 @@ pub(super) fn wheel_at(window: &OverlayWindow, x: i32, y: i32, delta: i16) {
 }
 
 #[test]
+#[ignore = "requires the private Mutsumi model"]
+fn pet_native_region_and_wheel_match_rendered_pixels_after_scaling() {
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion};
+    let catalog = PresetModelCatalog::open(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../model"),
+        ModelPackageLimits::default(),
+    )
+    .unwrap();
+    let model = catalog.load(&ModelId::parse("Mutsumi").unwrap()).unwrap();
+    let mut capture = CoverCaptureSession::start(Arc::new(model)).unwrap();
+    let overlay = &mut capture.overlay;
+    for scale in [80, 200, 40] {
+        let bounds = overlay.window.bounds_for_scale(scale).unwrap();
+        overlay.resize(bounds).unwrap();
+        let frame = overlay.draw_capturing(false).unwrap();
+        overlay.sync_hit_region().unwrap();
+        let window = &mut overlay.window;
+        let bounds = window.bounds().unwrap();
+        let hwnd = window.hwnd;
+        let width = bounds.width as usize;
+        let height = bounds.height as usize;
+        let pixels = frame.pixels();
+        assert_eq!(pixels.len(), width * height * 4);
+        // SAFETY: the copy of the live popup's region belongs to this test.
+        let region = unsafe { CreateRectRgn(0, 0, 0, 0) };
+        assert!(!region.is_invalid());
+        let mut mismatch = None;
+        // SAFETY: only integer coordinates are queried, and the copy is released once.
+        unsafe {
+            assert_ne!(GetWindowRgn(hwnd, region).0, 0);
+            for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+                let (x, y) = ((i % width) as i32, (i / width) as i32);
+                if PtInRegion(region, x, y).as_bool() != (pixel[3] != 0) {
+                    mismatch = Some((x, y));
+                    break;
+                }
+            }
+            assert!(DeleteObject(region.into()).as_bool());
+        }
+        assert_eq!(mismatch, None, "scale {scale}");
+        for (x, y, expected) in [
+            (0, 0, HTTRANSPARENT as isize),
+            (width / 2, height / 2, HTCAPTION as isize),
+        ] {
+            let x = bounds.x + x as i32;
+            let y = bounds.y + y as i32;
+            let point = LPARAM(((x as u16 as u32) | ((y as u16 as u32) << 16)) as isize);
+            // SAFETY: the test sends only packed coordinates to the owned window.
+            assert_eq!(
+                unsafe { SendMessageW(hwnd, WM_NCHITTEST, None, Some(point)) }.0,
+                expected
+            );
+            wheel_at(window, x, y, 120);
+            window.apply_wheel_zoom(Duration::ZERO, scale).unwrap();
+            assert_eq!(
+                window.bounds().unwrap() == bounds,
+                expected == HTTRANSPARENT as isize
+            );
+        }
+    }
+    capture.finish().unwrap();
+}
+
+#[test]
 fn wheel_zoom_anchors_the_pointer_and_publishes_only_the_settled_scale() {
     let (mut window, receiver) = window_mode_resize_test_window();
     let start = window.bounds_for_scale(80).unwrap();

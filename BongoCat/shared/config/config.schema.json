@@ -286,6 +286,14 @@
         "mirror_pointer_tracking_vertical": {
           "type": "boolean"
         },
+        "mutsumi_auto_sit": {
+          "default": true,
+          "type": "boolean"
+        },
+        "mutsumi_stage_outfit": {
+          "default": false,
+          "type": "boolean"
+        },
         "play_motion_audio": {
           "type": "boolean"
         },

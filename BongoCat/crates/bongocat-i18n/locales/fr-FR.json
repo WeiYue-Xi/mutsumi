@@ -25,6 +25,9 @@
     "app_system": {
       "title": "Application et système"
     },
+    "api": {
+      "title": "Paramètres API"
+    },
     "about": {
       "title": "À propos"
     },
@@ -35,14 +38,18 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "Tenue",
+      "auto_sit": "Assise",
       "guitar": "Guitare",
       "desk": "Repos",
+      "chat": "Chat IA",
+      "juice": "Jus",
       "right": "À droite",
       "roam": "Balade",
       "pin": "Épingler",
       "hide": "Masquer",
       "settings": "Réglages",
-      "more": "Plus"
+      "quit": "Quitter"
     },
     "title": "BongoCat",
     "walk_right": "Marcher vers la droite",

@@ -25,6 +25,9 @@
     "app_system": {
       "title": "Ứng dụng & hệ thống"
     },
+    "api": {
+      "title": "Cài đặt API"
+    },
     "about": {
       "title": "Giới thiệu"
     },
@@ -35,14 +38,18 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "Đổi đồ",
+      "auto_sit": "Tự ngồi",
       "guitar": "Guitar",
       "desk": "Nghỉ",
+      "chat": "Chat AI",
+      "juice": "Nước ép",
       "right": "Qua phải",
       "roam": "Đi dạo",
       "pin": "Ghim",
       "hide": "Ẩn",
       "settings": "Cài đặt",
-      "more": "Thêm"
+      "quit": "Thoát"
     },
     "title": "BongoCat",
     "walk_right": "Đi sang phải",

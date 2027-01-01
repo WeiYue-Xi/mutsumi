@@ -23,15 +23,21 @@ pub(crate) fn system_menu_presentation(snapshot: &SettingsSnapshot) -> SystemMen
         #[cfg(target_os = "windows")]
         auto_walk_enabled: snapshot.overlay.auto_walk,
         #[cfg(target_os = "windows")]
+        auto_sit_enabled: snapshot.model_settings.mutsumi_auto_sit,
+        #[cfg(target_os = "windows")]
         radial: bongocat_platform::RadialLabels {
+            outfit: text("system_menu.radial.outfit"),
+            auto_sit: text("system_menu.radial.auto_sit"),
             guitar: text("system_menu.radial.guitar"),
             desk: text("system_menu.radial.desk"),
+            juice: text("system_menu.radial.juice"),
+            chat: text("system_menu.radial.chat"),
             right: text("system_menu.radial.right"),
             roam: text("system_menu.radial.roam"),
             pin: text("system_menu.radial.pin"),
             hide: text("system_menu.radial.hide"),
             settings: text("system_menu.radial.settings"),
-            more: text("system_menu.radial.more"),
+            quit: text("system_menu.radial.quit"),
         },
         hide_overlay: text("settings.overlay.hide_model_window.label"),
         click_through: text("settings.overlay.click_through.label"),
@@ -90,6 +96,18 @@ pub(crate) async fn apply_system_menu_overlay_action(
         .config_revision
         .ok_or_else(|| "system menu cannot update configuration during recovery".to_owned())?;
     match action {
+        #[cfg(target_os = "windows")]
+        SystemMenuAction::ToggleAutoSit => {
+            let mut settings = snapshot.model_settings;
+            settings.mutsumi_auto_sit = !settings.mutsumi_auto_sit;
+            client.set_model_settings(revision, settings).await
+        }
+        #[cfg(target_os = "windows")]
+        SystemMenuAction::ToggleOutfit => {
+            let mut settings = snapshot.model_settings;
+            settings.mutsumi_stage_outfit = !settings.mutsumi_stage_outfit;
+            client.set_model_settings(revision, settings).await
+        }
         #[cfg(target_os = "windows")]
         SystemMenuAction::ToggleAutoWalk => {
             client

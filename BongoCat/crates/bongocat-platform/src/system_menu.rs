@@ -17,6 +17,8 @@ pub struct SystemMenuPresentation {
     pub radial: RadialLabels,
     #[cfg(target_os = "windows")]
     pub auto_walk_enabled: bool,
+    #[cfg(target_os = "windows")]
+    pub auto_sit_enabled: bool,
     /// The shared “hide model window” label for the visibility check item.
     /// The check state means "the model window is hidden"; there is no
     /// separate Show label.
@@ -36,14 +38,18 @@ pub struct SystemMenuPresentation {
 #[cfg(target_os = "windows")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RadialLabels {
+    pub chat: String,
+    pub outfit: String,
+    pub auto_sit: String,
     pub guitar: String,
     pub desk: String,
+    pub juice: String,
     pub right: String,
     pub roam: String,
     pub pin: String,
     pub hide: String,
     pub settings: String,
-    pub more: String,
+    pub quit: String,
 }
 
 /// A product action emitted by either native menu surface.
@@ -52,17 +58,23 @@ pub struct RadialLabels {
 /// the only owner of what each action means.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SystemMenuAction {
+    #[cfg(target_os = "windows")]
+    OpenChat,
     OpenSettings,
     #[cfg(target_os = "windows")]
     WalkRight,
+    #[cfg(target_os = "windows")]
+    ToggleOutfit,
+    #[cfg(target_os = "windows")]
+    ToggleAutoSit,
     #[cfg(target_os = "windows")]
     PlayGuitar,
     #[cfg(target_os = "windows")]
     RestAtDesk,
     #[cfg(target_os = "windows")]
-    ToggleAutoWalk,
+    DrinkJuice,
     #[cfg(target_os = "windows")]
-    OpenFullMenu,
+    ToggleAutoWalk,
     /// Toggle the session-only model-window visibility. Native menus render
     /// this as a check item whose checked state means hidden.
     ToggleOverlayVisibility,

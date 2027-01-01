@@ -37,7 +37,12 @@ impl RuntimeRenderer {
         })?;
         snapshot.active_keys = resolve_key_overlays(&resources, input.key_presses);
         snapshot.mirror_horizontal = self.model_settings.mirror;
-        let walk_rig = walk::WalkRig::bind(&model, &mut snapshot, &mut resources);
+        let walk_rig = walk::WalkRig::bind(
+            &model,
+            &mut snapshot,
+            &mut resources,
+            self.model_settings.mutsumi_stage_outfit,
+        );
         let model_generation = self.next_model_generation;
         let token = ModelCommitToken {
             command_sequence,
@@ -85,6 +90,10 @@ impl RuntimeRenderer {
                 .as_ref()
                 .is_some_and(walk::WalkRig::supports_daydream)
                 .then_some(pending.model_generation),
+            pending
+                .walk_rig
+                .as_ref()
+                .is_some_and(walk::WalkRig::supports_outfit),
         );
         self.active = Some(pending);
         true

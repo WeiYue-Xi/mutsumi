@@ -25,6 +25,9 @@
     "app_system": {
       "title": "Приложение и система"
     },
+    "api": {
+      "title": "Настройки API"
+    },
     "about": {
       "title": "О программе"
     },
@@ -35,14 +38,18 @@
   },
   "system_menu": {
     "radial": {
+      "outfit": "Наряд",
+      "auto_sit": "Сесть",
       "guitar": "Гитара",
       "desk": "Отдых",
+      "chat": "Чат ИИ",
+      "juice": "Сок",
       "right": "Вправо",
       "roam": "Гулять",
       "pin": "Поверх",
       "hide": "Скрыть",
       "settings": "Опции",
-      "more": "Ещё"
+      "quit": "Выйти"
     },
     "title": "BongoCat",
     "walk_right": "Идти вправо",

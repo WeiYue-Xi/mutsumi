@@ -8,7 +8,8 @@ use windows::Win32::{Graphics::Gdi::MonitorFromWindow, UI::Input::KeyboardAndMou
 
 const MIN_PAUSE: Duration = Duration::from_secs(15);
 const MAX_PAUSE: Duration = Duration::from_secs(45);
-const RIGHT_TRIP_DIP: f64 = 180.0;
+const MANUAL_TRIP_DIP: f64 = 180.0;
+const WALK_DIP_PER_SECOND: f64 = 43.5;
 
 fn pause_for(choice: u64) -> Duration {
     let span_ms = (MAX_PAUSE - MIN_PAUSE).as_millis() as u64;
@@ -47,6 +48,7 @@ impl Lane {
 #[derive(Debug)]
 struct Trip {
     start: Duration,
+    paused_at: Option<Duration>,
     duration: Duration,
     from: i32,
     to: i32,
@@ -54,6 +56,7 @@ struct Trip {
 
 impl Trip {
     fn progress(&self, now: Duration) -> f64 {
+        let now = self.paused_at.unwrap_or(now);
         let t =
             (now.saturating_sub(self.start).as_secs_f64() / self.duration.as_secs_f64()).min(1.0);
         t * t * (3.0 - 2.0 * t)
@@ -64,8 +67,12 @@ impl Trip {
 enum Mode {
     #[default]
     Roaming,
-    RightRequested,
-    WalkingRight,
+    Requested {
+        right: bool,
+    },
+    Walking {
+        right: bool,
+    },
 }
 
 #[derive(Default, Debug)]
@@ -83,20 +90,55 @@ impl Walk {
         self.ready = now + pause_for(RandomState::new().hash_one(now));
     }
 
-    /// The runtime has already cleared the walking pose. Keep an existing
-    /// deadline so a 30-second daydream timer cannot starve longer pauses.
-    pub(crate) fn daydream(&mut self, now: Duration) {
-        if self.trip.is_some() {
-            self.schedule_next(now);
+    /// Gate both automatic poses before the runtime can clear the walk sample.
+    /// A manual pose stops the trip first. A manual walk resets the idle clock.
+    pub(crate) fn idle_pose(
+        &self,
+        clock: &mut daydream::DaydreamClock,
+        now: Duration,
+        visible: bool,
+        available: bool,
+        playing: bool,
+    ) -> Option<bongocat_runtime::IdlePose> {
+        if visible && self.mode == Mode::Roaming && self.trip.is_some() {
+            return None;
+        }
+        clock.pose(now, visible && !self.requested(), available, playing)
+    }
+
+    /// Hold a live route while the user is choosing a menu item. A pending
+    /// departure still counts down during an idle pose.
+    pub(crate) fn pause(&mut self, now: Duration) {
+        if let Some(trip) = &mut self.trip {
+            trip.paused_at.get_or_insert(now);
         }
     }
 
+    pub(crate) fn play_now(
+        &mut self,
+        client: &RuntimeClient,
+        clock: &mut daydream::DaydreamClock,
+        now: Duration,
+        action: crate::PetAction,
+    ) {
+        self.stop(client);
+        clock.play_now(now, action);
+    }
+
     pub(crate) fn request_right(&mut self) {
-        self.mode = Mode::RightRequested;
+        self.mode = Mode::Requested { right: true };
+    }
+
+    pub(crate) fn request_left(&mut self) {
+        self.mode = Mode::Requested { right: false };
+    }
+
+    pub(super) fn in_transit(&self) -> bool {
+        self.trip.is_some() || self.requested()
     }
 
     pub(crate) fn requested(&self) -> bool {
-        matches!(self.mode, Mode::RightRequested | Mode::WalkingRight)
+        self.mode != Mode::Roaming
     }
 
     pub(crate) fn stop(&mut self, client: &RuntimeClient) {
@@ -174,16 +216,20 @@ impl Walk {
         lane: Lane,
         choose: impl FnOnce() -> u64,
     ) -> Option<OverlayWindowBounds> {
-        if self.mode == Mode::RightRequested {
-            // Start from the live window, including when interrupting a leftward
-            // trip. A blocked command must never make the pet turn left.
+        if let Mode::Requested { right } = self.mode {
+            // A blocked one-shot trip must never reverse itself at an edge.
             self.trip = None;
             self.expected = Some((bounds, lane));
-            if bounds.x >= lane.right || lane.right <= lane.left || lane.dpi == 0 {
+            let blocked = if right {
+                bounds.x >= lane.right
+            } else {
+                bounds.x <= lane.left
+            };
+            if blocked || lane.right <= lane.left || lane.dpi == 0 {
                 self.schedule_next(now);
                 return None;
             }
-            self.mode = Mode::WalkingRight;
+            self.mode = Mode::Walking { right };
             self.ready = now;
         } else if self.expected != Some((bounds, lane)) {
             // A move, resize, DPI change or display change cancels the old route.
@@ -197,8 +243,8 @@ impl Walk {
         let trip = self.trip.get_or_insert_with(|| {
             let choice = choose();
             let scale = f64::from(lane.dpi) / 96.0;
-            let distance_dip = if self.mode == Mode::WalkingRight {
-                RIGHT_TRIP_DIP
+            let distance_dip = if matches!(self.mode, Mode::Walking { .. }) {
+                MANUAL_TRIP_DIP
             } else {
                 (140 + choice % 221) as f64
             };
@@ -206,7 +252,9 @@ impl Walk {
             let margin = (40.0 * scale) as i32;
             // Autonomous trips start inward near an edge. The menu command
             // can use the remaining space right up to the edge.
-            let right = if self.mode == Mode::WalkingRight || bounds.x <= lane.left {
+            let right = if let Mode::Walking { right } = self.mode {
+                right
+            } else if bounds.x <= lane.left {
                 true
             } else if bounds.x >= lane.right {
                 false
@@ -227,13 +275,17 @@ impl Walk {
             };
             Trip {
                 start: now,
+                paused_at: None,
                 duration: Duration::from_secs_f64(
-                    (f64::from(to.abs_diff(bounds.x)) / (58.0 * scale)).max(0.5),
+                    (f64::from(to.abs_diff(bounds.x)) / (WALK_DIP_PER_SECOND * scale)).max(0.5),
                 ),
                 from: bounds.x,
                 to,
             }
         });
+        if let Some(paused_at) = trip.paused_at.take() {
+            trip.start += now.saturating_sub(paused_at);
+        }
         let eased = trip.progress(now);
         let x = (f64::from(trip.from) + (f64::from(trip.to) - f64::from(trip.from)) * eased).round()
             as i32;
@@ -247,7 +299,7 @@ impl Walk {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const LANE: Lane = Lane {
@@ -256,7 +308,7 @@ mod tests {
         dpi: 96,
     };
 
-    fn mutsumi() -> Arc<CommittedModel> {
+    pub(in crate::windows) fn mutsumi() -> Arc<CommittedModel> {
         let catalog = PresetModelCatalog::open(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../model"),
             ModelPackageLimits::default(),
@@ -266,7 +318,7 @@ mod tests {
         Arc::new(model)
     }
 
-    fn read_pose(capture: &mut CoverCaptureSession) -> CapturedFrame {
+    pub(in crate::windows) fn read_pose(capture: &mut CoverCaptureSession) -> CapturedFrame {
         // Deliberately skip a frame. Even if the worker was evaluating when
         // we set the sample, a subsequent frame must contain the new pose.
         let target = capture.render_consumer.diagnostics().published + 2;
@@ -279,6 +331,565 @@ mod tests {
         validate_render_snapshot(&frame.resources, &frame.snapshot).unwrap();
         capture.overlay.renderer.sync_frame(&frame).unwrap();
         capture.overlay.draw_capturing(false).unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and stage atlas"]
+    fn cucumber_growth_has_stationary_pot_and_visible_reward() {
+        use bongocat_runtime::{GardenStage::*, IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        let bounds = capture.overlay.window.bounds_for_scale(160).unwrap();
+        capture.overlay.resize(bounds).unwrap();
+        let n = capture.overlay.renderer.width;
+        let save = std::env::var_os("MUTSUMI_GARDEN_PREVIEW");
+        let full = std::env::var_os("MUTSUMI_GARDEN_FRAMES").is_some();
+        for (name, dressed) in [("school", false), ("stage", true)] {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: dressed,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+            let mut base = None;
+            let mut nap = None;
+            for (stage, frames) in [
+                (Sow, vec![0, 400, 850, 1120, 1890, 4580, 9600, 10000]),
+                (Wait, vec![2000, 9400, 10000]),
+                (
+                    Water,
+                    vec![
+                        0, 480, 900, 1410, 1920, 2230, 2800, 3500, 4100, 5000, 9400, 10000,
+                    ],
+                ),
+                (Watch, vec![1100, 3500, 9000, 10000]),
+                (Nap, vec![2100, 3500, 5500, 9100, 10000]),
+                (Harvest, vec![0, 1100, 1540, 2180, 3000, 6890, 9600, 10000]),
+            ] {
+                let times = if full && !dressed {
+                    (0..=10000).step_by(50).collect()
+                } else {
+                    frames
+                };
+                for ms in times {
+                    let accepted = client.set_daydream(
+                        generation,
+                        Some(IdlePose::Garden {
+                            stage,
+                            elapsed: Duration::from_millis(ms),
+                        }),
+                    );
+                    assert_eq!(accepted, ms < 10000);
+                    let frame = read_pose(&mut capture);
+                    if let Some(path) = &save {
+                        image::save_buffer(
+                            Path::new(path).join(format!("{name}-{stage:?}-{ms}.png")),
+                            frame.pixels(),
+                            n,
+                            n,
+                            image::ColorType::Rgba8,
+                        )
+                        .unwrap();
+                    }
+                    let visible = (650..=9200).contains(&ms);
+                    if visible {
+                        let row = frame
+                            .pixels()
+                            .chunks_exact(4)
+                            .skip((n * 9 / 10 * n + n * 3 / 5) as usize)
+                            // End at the pot's outer edge, before the wicker basket.
+                            .take((n * 24 / 100) as usize)
+                            .filter(|p| p[0] > 185 && p[1] < 185 && p[2] < 130 && p[3] > 200)
+                            .count();
+                        assert!(row > n as usize / 8, "pot missing {stage:?} {ms}: {row}");
+                        assert_eq!(*base.get_or_insert(row), row);
+                    }
+                    if ms == 10000 {
+                        let pot_left = frame
+                            .pixels()
+                            .chunks_exact(4)
+                            .skip((n * 9 / 10 * n + n * 3 / 5) as usize)
+                            .take((n * 24 / 100) as usize)
+                            .any(|p| p[0] > 185 && p[1] < 185 && p[2] < 130 && p[3] > 200);
+                        assert!(!pot_left, "pot still visible {name} {stage:?}");
+                    }
+                    if stage == Nap && matches!(ms, 2100 | 3500 | 5500) {
+                        // Compare the hands, sprout, pot and knees in the actual GPU output.
+                        let size = n as usize;
+                        let mut fixed = Vec::new();
+                        // Sample inside the silhouettes, excluding the hair behind the hands.
+                        for (x0, y0, x1, y1) in [
+                            (35, 88, 56, 96),
+                            (63, 83, 83, 96),
+                            (75, 70, 79, 74),
+                            (73, 74, 74, 78), // Stem interior, excluding transparent fringe.
+                            (69, 72, 71, 73),
+                            (59, 77, 62, 80),
+                            (65, 74, 68, 78),
+                        ] {
+                            for y in size * y0 / 100..size * y1 / 100 {
+                                let start = 4 * (y * size + size * x0 / 100);
+                                let end = 4 * (y * size + size * x1 / 100);
+                                fixed.extend_from_slice(&frame.pixels()[start..end]);
+                            }
+                        }
+                        let first = nap.get_or_insert_with(|| fixed.clone());
+                        assert!(*first == fixed, "moving nap anchors {name} {ms}");
+                    }
+                    if stage == Harvest && (2800..=9000).contains(&ms) {
+                        let basket = frame
+                            .pixels()
+                            .chunks_exact(4)
+                            .enumerate()
+                            .filter(|(i, p)| {
+                                *i % n as usize > n as usize * 86 / 100
+                                    && p[1] > p[0]
+                                    && p[1] > p[2]
+                                    && p[3] > 200
+                            })
+                            .count();
+                        assert!(basket > n as usize, "missing basket cucumbers {name} {ms}");
+                        let green = frame
+                            .pixels()
+                            .chunks_exact(4)
+                            .enumerate()
+                            .filter(|(i, p)| {
+                                *i % (n as usize) < n as usize * 6 / 10
+                                    && p[0] < 90
+                                    && p[1] > 100
+                                    && p[2] < 80
+                                    && p[3] > 200
+                            })
+                            .count();
+                        assert!(green > n as usize, "reward {name} {ms} {green}");
+                    }
+                }
+            }
+        }
+        capture.finish().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and stage atlas"]
+    fn chair_hug_holds_still_and_clears_in_both_outfits() {
+        use bongocat_runtime::{IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        let bounds = capture.overlay.window.bounds_for_scale(160).unwrap();
+        capture.overlay.resize(bounds).unwrap();
+        let n = capture.overlay.renderer.width;
+        let save = std::env::var_os("MUTSUMI_HUG_PREVIEW");
+        let animate = std::env::var_os("MUTSUMI_HUG_FRAMES").is_some();
+        for (name, stage) in [("school", false), ("stage", true)] {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: stage,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+            let times = if animate {
+                (0..=10000).step_by(50).collect()
+            } else {
+                vec![0, 300, 500, 850, 1500, 2450, 2950, 4600, 7900, 9600, 10000]
+            };
+            for ms in times {
+                assert_eq!(
+                    client.set_daydream(
+                        generation,
+                        Some(IdlePose::ChairHug(Duration::from_millis(ms)))
+                    ),
+                    ms < 10000
+                );
+                let frame = read_pose(&mut capture);
+                if let Some(path) = &save {
+                    image::save_buffer(
+                        Path::new(path).join(format!("{name}-{ms:05}.png")),
+                        frame.pixels(),
+                        n,
+                        n,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
+                if (850..=9000).contains(&ms) || ms == 0 || ms == 10000 {
+                    let pink = frame
+                        .pixels()
+                        .chunks_exact(4)
+                        .filter(|p| p[3] > 200 && p[0] > 200 && p[1] < 135 && p[2] > 130)
+                        .count();
+                    assert_eq!(
+                        pink > (n * n / 220) as usize,
+                        ms > 0 && ms < 10000,
+                        "{name} {ms} pink={pink}"
+                    );
+                    let metal = frame
+                        .pixels()
+                        .chunks_exact(4)
+                        .enumerate()
+                        .filter(|(i, p)| {
+                            let x = (*i as u32 % n) as f32 / n as f32;
+                            let y = (*i as u32 / n) as f32 / n as f32;
+                            y > 0.83 && (x - 0.5).abs() > 0.12 && p[3] > 180
+                        })
+                        .count();
+                    assert_eq!(
+                        metal > n as usize / 2,
+                        ms > 0 && ms < 10000,
+                        "{name} {ms} chair={metal}"
+                    );
+                }
+            }
+        }
+        capture.finish().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and stage atlas"]
+    fn hair_trails_a_drag_in_both_outfits_and_on_the_sill() {
+        use bongocat_runtime::{IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        let size = capture.overlay.window.bounds_for_scale(140).unwrap();
+        capture.overlay.resize(size).unwrap();
+        let n = size.height as usize;
+        let save = std::env::var_os("MUTSUMI_HAIR_PREVIEW");
+        for (name, stage, mirror) in [("uniform", false, false), ("stage", true, true)] {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: stage,
+                    mirror,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+            client.set_daydream(
+                generation,
+                stage.then_some(IdlePose::WindowSeat {
+                    elapsed: Duration::from_secs(2),
+                    music: None,
+                }),
+            );
+            let mut centers = Vec::new();
+            for (label, dx) in [("rest", 0.), ("right", 0.7), ("left", -1.)] {
+                if dx != 0. {
+                    client.drag_pet_by(generation, [dx, 0.]);
+                }
+                let frame = read_pose(&mut capture);
+                if let Some(dir) = &save {
+                    image::save_buffer(
+                        Path::new(dir).join(format!("hair-{name}-{label}.png")),
+                        frame.pixels(),
+                        n as u32,
+                        n as u32,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
+                let mut sum = 0usize;
+                let mut total = 0usize;
+                for (index, p) in frame.pixels().chunks_exact(4).enumerate() {
+                    let row = index / n;
+                    if (n * 57 / 100..n * 74 / 100).contains(&row)
+                        && p[3] > 180
+                        && p[1] > 130
+                        && p[1] > p[2]
+                    {
+                        sum += index % n;
+                        total += 1;
+                    }
+                }
+                assert!(total > n);
+                centers.push(sum as f32 / total as f32);
+            }
+            assert!(
+                centers[1] < centers[0] - 0.02 * n as f32
+                    && centers[2] > centers[0] + 0.02 * n as f32,
+                "{name}: {centers:?}"
+            );
+            thread::sleep(Duration::from_millis(1150));
+        }
+        capture.finish().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and both stage atlases"]
+    fn mutsumi_stage_outfit_switches_during_walk_music_and_rest() {
+        use bongocat_runtime::{IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        assert!(client.supports_outfit(generation));
+        let save = std::env::var_os("MUTSUMI_STAGE_PREVIEW");
+        if save.is_some() {
+            let bounds = capture.overlay.window.bounds_for_scale(250).unwrap();
+            capture.overlay.resize(bounds).unwrap();
+        }
+        let n = capture.overlay.renderer.width;
+        let switch = |enabled| {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: enabled,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+        };
+        let render = |name: &str, capture: &mut CoverCaptureSession| {
+            let frame = read_pose(capture);
+            if let Some(path) = &save {
+                image::save_buffer(
+                    Path::new(path).join(format!("{name}.png")),
+                    frame.pixels(),
+                    n,
+                    n,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+            let gold = frame
+                .pixels()
+                .chunks_exact(4)
+                .take((n * n / 5) as usize)
+                .filter(|p| p[3] > 200 && p[0] > 170 && p[0].saturating_sub(p[2]) > 55)
+                .count();
+            (
+                gold,
+                soles(&frame, n as usize, 0).into_iter().max().unwrap(),
+            )
+        };
+        let (plain, ground) = render("uniform", &mut capture);
+        switch(true);
+        let (stage, sole) = render("stage", &mut capture);
+        assert!(stage > plain + 10 && sole.abs_diff(ground) < 4);
+        for (name, distance, t) in [
+            ("left", -0.44, 0.21),
+            ("right", 0.44, 0.33),
+            ("step", 0.44, 0.44),
+        ] {
+            client.set_walk_sample(WalkSample::new(generation, distance, t));
+            let (hat, foot) = render(name, &mut capture);
+            assert!(
+                hat > plain + 5 && foot.abs_diff(ground) < 4,
+                "{name} {hat} {foot} {ground}"
+            );
+        }
+        switch(false);
+        assert_eq!(render("school-walk", &mut capture).0, plain);
+        client.set_walk_sample(None);
+        switch(true);
+        let t = Duration::from_millis(1250);
+        for (name, pose) in [
+            ("rise", IdlePose::Guitar(Duration::from_millis(180))),
+            ("guitar", IdlePose::Guitar(t)),
+            (
+                "music",
+                IdlePose::Music {
+                    elapsed: Duration::from_secs(9),
+                    blend: t,
+                },
+            ),
+            ("desk", IdlePose::Desk(t)),
+        ] {
+            assert!(client.set_daydream(generation, Some(pose)));
+            let (gold, _) = render(name, &mut capture);
+            if name != "desk" {
+                assert!(gold > plain + 5);
+            }
+        }
+        switch(false);
+        assert!(!client.set_daydream(generation, None));
+        assert_eq!(render("restored", &mut capture).0, plain);
+        assert!(!capture.overlay.window.is_visible());
+        capture.finish().unwrap();
+    }
+
+    fn assert_hands_on_sill(pixels: &[u8], size: u32) {
+        // Check for skin on both sides of the skirt, just above and below the edge.
+        // An open standing palm, a detached hand or an outfit scale offset misses a row.
+        let n = size as usize;
+        for y in [n * 69 / 100, n * 71 / 100] {
+            for center in [n * 30 / 100, n * 70 / 100] {
+                let from = y * n + center - n / 17;
+                let count = pixels[4 * from..4 * (from + n / 9)]
+                    .chunks_exact(4)
+                    .filter(|p| p[3] > 220 && p[0] > 245 && p[1] > 215 && p[2] > 196 && p[2] < 240)
+                    .count();
+                assert!(
+                    count > n / 55,
+                    "sill hand at {center},{y} on {size}px: {count} skin pixels"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and both stage atlases"]
+    fn mutsumi_seated_feet_swing_below_the_edge_in_both_outfits() {
+        use bongocat_runtime::{IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        let bounds = capture.overlay.window.bounds_for_scale(150).unwrap();
+        capture.overlay.resize(bounds).unwrap();
+        let size = capture.overlay.renderer.width;
+        for (name, dressed) in [("school", false), ("stage", true)] {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: dressed,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+            let mut feet = Vec::new();
+            let mut clock = daydream::DaydreamClock::default();
+            for t in [550, 1650, 3100, 12100, 13100, 14100] {
+                let elapsed = Duration::from_millis(t);
+                if t == 3100 {
+                    clock.play_now(Duration::from_millis(2100), crate::PetAction::Guitar);
+                }
+                assert!(!clock.blocks_seating(true));
+                let pose = clock.seated(
+                    elapsed,
+                    true,
+                    t > 12100,
+                    IdlePose::WindowSeat {
+                        elapsed,
+                        music: None,
+                    },
+                );
+                assert!(client.set_daydream(generation, Some(pose)));
+                let frame = read_pose(&mut capture);
+                let guitar = frame
+                    .pixels()
+                    .chunks_exact(4)
+                    .filter(|p| p[3] > 200 && p[0] > 200 && p[1] < 135 && p[2] > 130)
+                    .count();
+                assert_eq!(
+                    guitar > (size * size / 100) as usize,
+                    matches!(t, 3100 | 14100),
+                    "{name}: {t}ms, guitar pixels={guitar}"
+                );
+                if !matches!(t, 3100 | 14100) {
+                    assert_hands_on_sill(frame.pixels(), size);
+                }
+                if let Some(path) = std::env::var_os("MUTSUMI_SEAT_PREVIEW") {
+                    image::save_buffer(
+                        Path::new(&path).join(format!("{name}-{t}.png")),
+                        frame.pixels(),
+                        size,
+                        size,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
+                let bottom = frame
+                    .pixels()
+                    .chunks_exact(4)
+                    .rposition(|p| p[3] > 128)
+                    .unwrap()
+                    / size as usize;
+                let height = bottom as f32 / size as f32;
+                assert!((0.82..0.95).contains(&height), "{name}: {height}");
+                if t <= 1650 {
+                    feet.push(shoe_heights(&mut capture));
+                }
+            }
+            assert_ne!(feet[0], feet[1]);
+        }
+        capture.finish().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and stage atlas"]
+    fn juice_raises_and_lowers_twice_and_clears_in_both_outfits() {
+        use bongocat_runtime::{IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        let bounds = capture.overlay.window.bounds_for_scale(130).unwrap();
+        capture.overlay.resize(bounds).unwrap();
+        let size = capture.overlay.renderer.width;
+        let save = std::env::var_os("MUTSUMI_JUICE_PREVIEW");
+        for (name, dressed) in [("school", false), ("stage", true)] {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: dressed,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+            for seated in [false, true] {
+                let mut clock = daydream::DaydreamClock::default();
+                clock.play_now(Duration::ZERO, crate::PetAction::Juice);
+                let mut heights = Vec::new();
+                let mut times = vec![0, 300, 650, 1200, 2200, 4200, 5000, 7200, 9300, 10000];
+                if save.is_some() && dressed && seated {
+                    times = (0..=10000).step_by(50).collect();
+                }
+                for ms in times {
+                    let now = Duration::from_millis(ms);
+                    let pose = if seated {
+                        Some(clock.seated(
+                            now,
+                            true,
+                            false,
+                            IdlePose::WindowSeat {
+                                elapsed: now,
+                                music: None,
+                            },
+                        ))
+                    } else {
+                        clock.pose(now, true, true, false)
+                    };
+                    assert_eq!(client.set_daydream(generation, pose), seated || ms < 10000);
+                    let frame = read_pose(&mut capture);
+                    if let Some(path) = &save {
+                        image::save_buffer(
+                            Path::new(path).join(format!("{name}-{seated}-{ms}.png")),
+                            frame.pixels(),
+                            size,
+                            size,
+                            image::ColorType::Rgba8,
+                        )
+                        .unwrap();
+                    }
+                    let bottom = frame
+                        .pixels()
+                        .chunks_exact(4)
+                        .rposition(|p| p[3] > 128)
+                        .unwrap()
+                        / size as usize;
+                    assert_eq!(bottom > size as usize * 95 / 100, !seated);
+                    let juice = frame
+                        .pixels()
+                        .chunks_exact(4)
+                        .enumerate()
+                        .filter(|(_, p)| {
+                            p[0] > 240 && (185..200).contains(&p[1]) && p[2] < 60 && p[3] > 200
+                        })
+                        .map(|(i, _)| i / size as usize)
+                        .collect::<Vec<_>>();
+                    if matches!(ms, 0 | 10000) {
+                        assert!(juice.len() < 50);
+                        if seated {
+                            assert_hands_on_sill(frame.pixels(), size);
+                        }
+                    } else if matches!(ms, 650 | 2200 | 5000 | 7200 | 9300) {
+                        assert!(juice.len() > 150, "{name} at {ms}: {}", juice.len());
+                        heights.push(juice[juice.len() / 2]);
+                    }
+                }
+                for pair in heights.windows(3).step_by(2) {
+                    assert!(pair[1] + 25 < pair[0].min(pair[2]), "{heights:?}");
+                }
+            }
+        }
+        capture.finish().unwrap();
     }
 
     fn shoe_heights(capture: &mut CoverCaptureSession) -> [usize; 2] {
@@ -382,7 +993,9 @@ mod tests {
         let shifted = sample(1640, &mut capture);
         assert!(down[0] > up[0] + size / 40, "{up:?} {down:?}");
         assert!(shifted[1] > up[1] + size / 40, "{up:?} {shifted:?}");
-        for ms in [4999, 5000, 5001, 60000, 3600000] {
+        sample(5000, &mut capture);
+        sample(9400, &mut capture);
+        for ms in [9999, 10000, 10001, 60000, 3600000] {
             assert!(client.set_daydream(
                 generation,
                 Some(IdlePose::Music {
@@ -426,7 +1039,9 @@ mod tests {
             xs.iter().sum::<usize>() / xs.len()
         };
         let mut centers = Vec::new();
-        for ms in [500, 967, 1600, 2333, 3000, 3700, 4400] {
+        for ms in [
+            500, 967, 1600, 2333, 3000, 3700, 4400, 5067, 5767, 7800, 8500, 9167,
+        ] {
             assert!(client.set_daydream(
                 generation,
                 Some(bongocat_runtime::IdlePose::Desk(Duration::from_millis(ms)))
@@ -668,15 +1283,15 @@ mod tests {
             .unwrap();
         };
         tick(0, &mut walk, &capture);
-        tick(480, &mut walk, &capture);
+        tick(640, &mut walk, &capture);
         read_profile(&mut capture, true, rest[0]);
         assert!(capture.overlay.window.bounds().unwrap().x > start.x);
-        tick(3200, &mut walk, &capture);
+        tick(4_200, &mut walk, &capture);
         let end = capture.overlay.window.bounds().unwrap();
         assert_eq!(end.y, start.y);
         assert_eq!(
             end.x,
-            (start.x + (RIGHT_TRIP_DIP * f64::from(lane.dpi) / 96.0).round() as i32)
+            (start.x + (MANUAL_TRIP_DIP * f64::from(lane.dpi) / 96.0).round() as i32)
                 .min(lane.right)
         );
         assert_eq!(shoe_heights(&mut capture), rest);
@@ -711,29 +1326,192 @@ mod tests {
     }
 
     #[test]
-    fn daydream_counts_toward_the_pause_and_only_interrupts_an_active_trip_once() {
+    fn daydream_counts_toward_the_pause_before_departure() {
         let bounds = OverlayWindowBounds::new(-1200, 80, 280, 280);
-        for wait in [32, 45] {
+        for wait in [35, 45] {
             let mut walk = Walk::default();
             walk.step(Duration::ZERO, bounds, LANE);
             walk.ready = Duration::from_secs(wait);
-            for second in 30..35 {
-                walk.daydream(Duration::from_secs(second));
+            for second in 30..40 {
+                walk.pause(Duration::from_secs(second));
                 assert_eq!(walk.ready, Duration::from_secs(wait));
                 assert!(walk.trip.is_none());
             }
-            walk.step(Duration::from_secs(35), bounds, LANE);
-            assert_eq!(walk.trip.is_some(), wait <= 35);
-            let departure = Duration::from_secs(wait.max(35));
+            walk.step(Duration::from_secs(40), bounds, LANE);
+            assert_eq!(walk.trip.is_some(), wait <= 40);
+            let departure = Duration::from_secs(wait.max(40));
             walk.step(departure, bounds, LANE);
             assert!(walk.trip.is_some());
-            let interrupted = departure + Duration::from_secs(1);
-            walk.daydream(interrupted);
-            assert!(walk.trip.is_none());
-            let next = walk.ready;
-            assert!((MIN_PAUSE..=MAX_PAUSE).contains(&(next - interrupted)));
-            walk.daydream(interrupted + Duration::from_secs(1));
-            assert_eq!(walk.ready, next);
+        }
+    }
+
+    #[test]
+    fn automatic_actions_wait_for_arrival_and_start_at_frame_zero() {
+        use bongocat_runtime::IdlePose;
+        for playing_at_arrival in [false, true] {
+            let mut walk = Walk::default();
+            let mut clock = daydream::DaydreamClock::default();
+            let start = OverlayWindowBounds::new(-1200, 80, 280, 280);
+            assert_eq!(
+                walk.idle_pose(&mut clock, Duration::ZERO, true, true, false),
+                None
+            );
+            walk.step(Duration::ZERO, start, LANE);
+            let departure = Duration::from_secs(29);
+            walk.ready = departure;
+            walk.step_with_choice(departure, start, LANE, || 40);
+            let arrival = departure + walk.trip.as_ref().unwrap().duration;
+            let mut bounds = start;
+            // The idle deadline expires and a player starts during this trip.
+            for (now, music) in [
+                (Duration::from_secs(30), false),
+                (Duration::from_secs(31), true),
+                (arrival, playing_at_arrival),
+            ] {
+                assert_eq!(walk.idle_pose(&mut clock, now, true, true, music), None);
+                bounds = walk.step(now, bounds, LANE).unwrap_or(bounds);
+            }
+            assert_eq!(bounds.x, start.x + 180);
+            let first = arrival + Duration::from_millis(16);
+            let pose = walk.idle_pose(&mut clock, first, true, true, playing_at_arrival);
+            if playing_at_arrival {
+                assert_eq!(
+                    pose,
+                    Some(IdlePose::Music {
+                        elapsed: Duration::ZERO,
+                        blend: Duration::ZERO
+                    })
+                );
+            } else {
+                assert!(matches!(
+                    pose,
+                    Some(
+                        IdlePose::Guitar(Duration::ZERO)
+                            | IdlePose::Desk(Duration::ZERO)
+                            | IdlePose::ChairHug(Duration::ZERO)
+                            | IdlePose::Juice {
+                                elapsed: Duration::ZERO,
+                                seat: None
+                            }
+                    )
+                ));
+                assert!(
+                    walk.idle_pose(
+                        &mut clock,
+                        first + Duration::from_millis(9999),
+                        true,
+                        true,
+                        false
+                    )
+                    .is_some()
+                );
+                assert_eq!(
+                    walk.idle_pose(
+                        &mut clock,
+                        first + Duration::from_secs(10),
+                        true,
+                        true,
+                        false
+                    ),
+                    None
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn manual_actions_can_replace_either_walk_even_when_music_is_playing() {
+        use bongocat_runtime::IdlePose;
+        let runtime = RuntimeOwner::start(true, 4);
+        let client = runtime.client();
+        for manual in [false, true] {
+            use crate::PetAction;
+            for action in [PetAction::Desk, PetAction::Guitar, PetAction::Juice] {
+                let mut walk = Walk::default();
+                let mut clock = daydream::DaydreamClock::default();
+                let start = OverlayWindowBounds::new(-1200, 80, 280, 280);
+                if manual {
+                    walk.request_right();
+                } else {
+                    walk.step(Duration::ZERO, start, LANE);
+                }
+                let departure = walk.ready;
+                walk.step_with_choice(departure, start, LANE, || 40);
+                let now = departure + Duration::from_secs(1);
+                assert!(walk.sample(now, 1).is_some());
+                assert_eq!(walk.idle_pose(&mut clock, now, true, true, true), None);
+                walk.pause(now);
+                walk.play_now(&client, &mut clock, now, action);
+                assert!(!walk.requested() && walk.trip.is_none());
+                let pose = match action {
+                    PetAction::Desk => IdlePose::Desk(Duration::ZERO),
+                    PetAction::ChairHug => unreachable!("idle only"),
+                    PetAction::Guitar => IdlePose::Guitar(Duration::ZERO),
+                    PetAction::Juice => IdlePose::Juice {
+                        elapsed: Duration::ZERO,
+                        seat: None,
+                    },
+                };
+                assert_eq!(
+                    walk.idle_pose(&mut clock, now, true, true, true),
+                    Some(pose)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dismissing_the_menu_resumes_the_same_trip_without_a_jump() {
+        for manual in [false, true] {
+            let mut walk = Walk::default();
+            let mut clock = daydream::DaydreamClock::default();
+            let start = OverlayWindowBounds::new(-1200, 80, 280, 280);
+            if manual {
+                walk.request_right();
+            } else {
+                walk.step(Duration::ZERO, start, LANE);
+            }
+            let departure = walk.ready;
+            walk.step_with_choice(departure, start, LANE, || 40);
+            let duration = walk.trip.as_ref().unwrap().duration;
+            let mid = departure + duration / 2;
+            let bounds = walk.step(mid, start, LANE).unwrap();
+            let sample = walk.sample(mid, 1);
+            let hold = Duration::from_secs(8);
+            walk.pause(mid);
+            walk.pause(mid + hold / 2);
+            assert_eq!(
+                walk.idle_pose(&mut clock, mid + hold, true, true, true),
+                None
+            );
+            assert_eq!(walk.step(mid + hold, bounds, LANE), None);
+            assert_eq!(walk.sample(mid + hold, 1), sample);
+            let end = walk
+                .step(departure + duration + hold, bounds, LANE)
+                .unwrap();
+            assert_eq!(end.x, start.x + 180);
+        }
+    }
+
+    #[test]
+    fn roaming_and_manual_walks_cover_180_dip_in_just_over_four_seconds() {
+        for dpi in [96, 144, 192] {
+            let lane = Lane { dpi, ..LANE };
+            for manual in [false, true] {
+                let start = OverlayWindowBounds::new(-1200, 80, 280, 280);
+                let mut walk = Walk::default();
+                if manual {
+                    walk.request_right();
+                } else {
+                    walk.step(Duration::ZERO, start, lane);
+                }
+                let departure = walk.ready;
+                // An even draw of 40 selects 140 + 40 DIP to the right.
+                walk.step_with_choice(departure, start, lane, || 40);
+                let trip = walk.trip.as_ref().unwrap();
+                assert_eq!(trip.to - trip.from, (180 * dpi / 96) as i32);
+                assert_eq!(trip.duration.as_millis(), 4_137);
+            }
         }
     }
 
@@ -786,7 +1564,7 @@ mod tests {
             let lane = Lane { dpi, ..LANE };
             let start = OverlayWindowBounds::new(x, 80, 280, 280);
             let mut bounds = start;
-            for ms in (0..=4000).step_by(25) {
+            for ms in (0..=4_200).step_by(25) {
                 if !walk.requested() {
                     break;
                 }
@@ -799,6 +1577,33 @@ mod tests {
             assert_eq!(bounds, OverlayWindowBounds { x: end, ..start });
             assert!(!walk.requested());
             assert!(walk.trip.is_none());
+        }
+    }
+
+    #[test]
+    fn left_request_respects_dpi_and_stops_at_left_edge() {
+        for (x, dpi, end) in [
+            (-1200, 96, -1380),
+            (-1200, 144, -1470),
+            (LANE.left + 15, 96, LANE.left),
+            (LANE.left, 96, LANE.left),
+        ] {
+            let mut walk = Walk::default();
+            walk.request_left();
+            let lane = Lane { dpi, ..LANE };
+            let mut bounds = OverlayWindowBounds::new(x, 80, 280, 280);
+            for ms in (0..=4200).step_by(25) {
+                if !walk.requested() {
+                    break;
+                }
+                let next = walk
+                    .step(Duration::from_millis(ms), bounds, lane)
+                    .unwrap_or(bounds);
+                assert!((end..=bounds.x).contains(&next.x));
+                bounds = next;
+            }
+            assert_eq!(bounds.x, end);
+            assert!(!walk.requested());
         }
     }
 
@@ -865,6 +1670,7 @@ mod tests {
                 expected: Some((start, LANE)),
                 trip: Some(Trip {
                     start: Duration::ZERO,
+                    paused_at: None,
                     duration: Duration::from_secs(4),
                     from: -800,
                     to: -600,

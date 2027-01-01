@@ -85,6 +85,37 @@ const FINAL_RESET_RETRY: Duration = Duration::from_millis(5);
 /// added to an accumulated one.
 const MOUSE_MOVE_ABSOLUTE: u16 = 0x01;
 
+/// Query only the executable name. A foreign process may exit or deny access.
+pub fn process_executable_name(pid: u32) -> Option<String> {
+    use windows::{
+        Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{
+                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                QueryFullProcessImageNameW,
+            },
+        },
+        core::PWSTR,
+    };
+    // SAFETY: the buffer lives through the call and the owned handle is
+    // closed before returning on either outcome.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        let read = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(handle);
+        read.ok()?;
+        let name = path[..len as usize].rsplit(|&c| c == b'\\' as u16).next()?;
+        Some(String::from_utf16_lossy(name))
+    }
+}
+
 pub fn system_language() -> Language {
     sys_locale::get_locale().map_or_else(Language::default, |locale| {
         Language::from_system_locale(&locale)
@@ -428,6 +459,9 @@ impl WindowState {
     fn capture_raw_input(&mut self, packet: RawInputPacket) {
         match packet {
             RawInputPacket::Keyboard(packet) => {
+                if packet.flags & RI_KEY_BREAK == 0 {
+                    crate::music_playback::media_key_down(packet.virtual_key);
+                }
                 let Some(key) = map_scan_code(packet.make_code, packet.flags) else {
                     self.diagnostics.unmapped_keys =
                         self.diagnostics.unmapped_keys.saturating_add(1);

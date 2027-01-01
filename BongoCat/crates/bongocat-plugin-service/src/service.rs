@@ -1049,6 +1049,9 @@ impl Worker {
         if self.last_signature.as_ref() == Some(&signature) {
             return;
         }
+        // Observe only the bundled timer's public display, not its private state.
+        let (running, finished) = focus_state(&frames);
+        self.hud.hud_producer.update_focus(running, finished);
         let layer = if viewport.is_usable() {
             compositor
                 .compose(viewport, &frames)
@@ -1078,6 +1081,22 @@ impl Worker {
     }
 }
 
+fn focus_state(frames: &[PluginHudFrame]) -> (bool, bool) {
+    let Some(timer) = frames.iter().find(|f| f.plugin == "com.bongocat.pomodoro") else {
+        return (false, false);
+    };
+    let running = timer.view.nodes.iter().any(|node| {
+        matches!(node,
+        UiNode::Button {id, icon: bongocat_plugin_sdk::ActionIcon::Pause, ..} if id=="toggle")
+    });
+    let finished = timer
+        .view
+        .nodes
+        .iter()
+        .any(|node| matches!(node,UiNode::Text{text} if text=="00:00"));
+    (running, finished)
+}
+
 fn nodes<T: Clone>(
     output: Option<&PluginOutput>,
     select: impl FnOnce(&PluginOutput) -> &Vec<T>,
@@ -1098,6 +1117,41 @@ fn operation(error: &PluginManagerError) -> PluginCommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_only_counts_a_running_timer_reaching_zero_once() {
+        use bongocat_plugin_sdk::{ActionIcon, PluginView};
+        let (tx, rx) = latest_hud_channel();
+        let update = |clock: &str, icon| {
+            let frame = PluginHudFrame::new(
+                "com.bongocat.pomodoro",
+                PluginView {
+                    nodes: vec![
+                        UiNode::Text { text: clock.into() },
+                        UiNode::Button {
+                            id: "toggle".into(),
+                            label: "".into(),
+                            icon,
+                            loading: false,
+                        },
+                    ],
+                    ..Default::default()
+                },
+            );
+            let (running, finished) = focus_state(&[frame]);
+            tx.update_focus(running, finished);
+        };
+        update("00:00", ActionIcon::Play);
+        update("25:00", ActionIcon::Play);
+        update("24:59", ActionIcon::Pause);
+        assert_eq!(rx.focus_progress(), (true, 0));
+        update("12:10", ActionIcon::Play);
+        assert_eq!(rx.focus_progress(), (false, 0));
+        update("00:01", ActionIcon::Pause);
+        update("00:00", ActionIcon::Play);
+        update("00:00", ActionIcon::Play);
+        assert_eq!(rx.focus_progress(), (false, 1));
+    }
 
     fn test_worker(store: &tempfile::TempDir) -> Worker {
         let (_, endpoint) = PluginServiceClient::bounded(4);

@@ -268,6 +268,8 @@ pub(super) fn snapshot(
         },
         model_settings: SettingsModelSettings {
             mirror: runtime.model_settings.mirror,
+            mutsumi_stage_outfit: runtime.model_settings.mutsumi_stage_outfit,
+            mutsumi_auto_sit: runtime.model_settings.mutsumi_auto_sit,
             mirror_pointer_tracking_horizontal: runtime
                 .model_settings
                 .mirror_pointer_tracking_horizontal,

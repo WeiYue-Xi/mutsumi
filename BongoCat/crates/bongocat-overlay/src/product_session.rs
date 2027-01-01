@@ -207,7 +207,43 @@ impl ProductOverlaySession {
     /// session still owns all placement, capture and visibility checks.
     #[cfg(target_os = "windows")]
     pub fn walk_right(&mut self) {
+        self.inner.overlay.window._state.daydream.touch();
         self.inner.walk.request_right();
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn walk_left(&mut self) {
+        self.inner.overlay.window._state.daydream.touch();
+        self.inner.walk.request_left();
+    }
+
+    /// A response can only act on the same visible pet, before any newer gesture.
+    #[cfg(target_os = "windows")]
+    pub fn pet_interaction(&self) -> Option<(u64, u64)> {
+        if !self.supports_daydream() {
+            return None;
+        }
+        self.inner.pet_interaction()
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn stop_pet_action(&mut self) {
+        self.inner.garden = Default::default();
+        self.inner.walk.stop(&self.inner.runtime_client);
+        let clock = &mut self.inner.overlay.window._state.daydream;
+        clock.touch();
+        clock.reset();
+        self.inner
+            .runtime_client
+            .set_daydream(self.model_generation(), None);
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn stage_outfit(&self) -> Option<bool> {
+        let client = &self.inner.runtime_client;
+        client
+            .supports_outfit(self.model_generation())
+            .then(|| client.snapshot().model_settings.mutsumi_stage_outfit)
     }
 
     #[cfg(target_os = "windows")]
@@ -220,15 +256,14 @@ impl ProductOverlaySession {
     }
 
     #[cfg(target_os = "windows")]
-    pub fn play_daydream(&mut self, guitar: bool) {
+    pub fn play_daydream(&mut self, action: crate::PetAction) {
         if self.supports_daydream() {
-            self.inner.walk.stop(&self.inner.runtime_client);
-            self.inner
-                .overlay
-                .window
-                ._state
-                .daydream
-                .play_now(self.inner.session_started.elapsed(), guitar);
+            self.inner.walk.play_now(
+                &self.inner.runtime_client,
+                &mut self.inner.overlay.window._state.daydream,
+                self.inner.session_started.elapsed(),
+                action,
+            );
         }
     }
 

@@ -84,11 +84,24 @@ pub(crate) fn apply_model_input(
     // Gently favor the direction of travel, retaining some cursor tracking.
     // The walk direction is already in model space, independent of pointer inversion.
     let gaze = pointer_x * (1.0 - 0.86 * walk_look.abs()) + 0.80 * walk_look;
+    // Mutsumi's upward pitch lifts the entire head off the collar. Ease
+    // just that half of the curve, keeping full eye travel and a smooth
+    // crossing through neutral. This also runs before the first rig bind.
+    let pitch = if pointer_y > 0.0
+        && model.drawable_id("prop_cucumber").is_some()
+        && model.drawable_id("hair_clip").is_some()
+        && model.drawable_id("face_base").is_some()
+        && model.drawable_id("neck").is_some()
+    {
+        pointer_y / (1.0 + 2.5 * pointer_y)
+    } else {
+        pointer_y
+    };
     for (parameter, value) in [
         (ProductParameter::MouseX, pointer_x),
         (ProductParameter::MouseY, pointer_y),
         (ProductParameter::AngleX, gaze),
-        (ProductParameter::AngleY, pointer_y),
+        (ProductParameter::AngleY, pitch),
         (ProductParameter::AngleZ, pointer_z),
         (ProductParameter::EyeBallX, gaze),
         (ProductParameter::EyeBallY, pointer_y),

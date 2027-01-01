@@ -7,6 +7,7 @@ use bongocat_render::{DrawableId, RenderSnapshot};
 use std::sync::{Arc, Mutex};
 
 mod daydream;
+mod hair;
 mod profile;
 mod rig;
 pub(super) use rig::WalkRig;
@@ -19,8 +20,10 @@ pub(crate) struct WalkInput(Arc<Mutex<Slot>>);
 #[derive(Default)]
 struct Slot {
     rig: Option<u64>,
+    outfit: bool,
     trip: Option<WalkSample>,
     rest: Option<IdlePose>,
+    drag: [f32; 2],
 }
 
 impl WalkInput {
@@ -30,11 +33,17 @@ impl WalkInput {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(super) fn bind(&self, rig: Option<u64>) {
+    pub(super) fn bind(&self, rig: Option<u64>, outfit: bool) {
         *self.lock() = Slot {
             rig,
+            outfit,
             ..Default::default()
         };
+    }
+
+    pub(crate) fn supports_outfit(&self, generation: u64) -> bool {
+        let slot = self.lock();
+        slot.outfit && slot.rig == Some(generation)
     }
 
     pub(crate) fn supports_daydream(&self, generation: u64) -> bool {
@@ -47,7 +56,8 @@ impl WalkInput {
             return false;
         }
         slot.rest = pose.filter(|p| {
-            matches!(p, IdlePose::Music { .. }) || p.elapsed() < crate::DAYDREAM_DURATION
+            matches!(p, IdlePose::Music { .. } | IdlePose::WindowSeat { .. })
+                || p.elapsed() < crate::DAYDREAM_DURATION
         });
         if slot.rest.is_some() {
             slot.trip = None;
@@ -59,16 +69,37 @@ impl WalkInput {
         self.lock().trip = sample;
     }
 
-    pub(super) fn sample(&self, generation: u64, mirror: bool) -> (Option<Pose>, Option<IdlePose>) {
-        let slot = self.lock();
-        if slot.rig == Some(generation) && slot.rest.is_some() {
-            return (None, slot.rest);
+    pub(crate) fn drag_by(&self, generation: u64, delta: [f32; 2]) {
+        let mut slot = self.lock();
+        if slot.rig == Some(generation) && delta.iter().all(|v| v.is_finite()) {
+            for (sum, d) in slot.drag.iter_mut().zip(delta) {
+                *sum = (*sum + d).clamp(-1., 1.);
+            }
+        }
+    }
+
+    pub(super) fn sample(
+        &self,
+        generation: u64,
+        mirror: bool,
+    ) -> (Option<Pose>, Option<IdlePose>, [f32; 2]) {
+        let mut slot = self.lock();
+        let mut drag = [0.; 2];
+        if slot.rig == Some(generation) {
+            drag = std::mem::take(&mut slot.drag);
+            if mirror {
+                drag[0] = -drag[0];
+            }
+            if slot.rest.is_some() {
+                return (None, slot.rest, drag);
+            }
         }
         let trip = slot.trip;
         drop(slot);
         (
             trip.and_then(|sample| sample.pose(generation, mirror)),
             None,
+            drag,
         )
     }
 }

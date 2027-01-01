@@ -536,6 +536,8 @@ fn model_input_filters_preserve_raw_pressed_state_and_recompose_immediately() {
     let keyboard_filter = client
         .send(RuntimeCommand::SetModelSettings(ModelSettings {
             mirror: false,
+            mutsumi_stage_outfit: false,
+            mutsumi_auto_sit: false,
             mirror_pointer_tracking_horizontal: false,
             mirror_pointer_tracking_vertical: false,
             ignore_keyboard: true,
@@ -568,6 +570,8 @@ fn model_input_filters_preserve_raw_pressed_state_and_recompose_immediately() {
     let gamepad_filter = client
         .send(RuntimeCommand::SetModelSettings(ModelSettings {
             mirror: false,
+            mutsumi_stage_outfit: false,
+            mutsumi_auto_sit: false,
             mirror_pointer_tracking_horizontal: false,
             mirror_pointer_tracking_vertical: false,
             ignore_keyboard: false,

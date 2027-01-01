@@ -1,6 +1,19 @@
 use super::*;
 
 impl SettingsView {
+    #[cfg(target_os = "windows")]
+    pub fn set_api_panel(&mut self, panel: gpui_kit::AnyView, cx: &mut Context<Self>) {
+        self.api_panel = Some(panel);
+        cx.notify();
+    }
+    #[cfg(target_os = "windows")]
+    pub fn show_api_page(&mut self, cx: &mut Context<Self>) {
+        self.navigation_memory.select(SettingsNavigationPage::Api);
+        // The settings component caches its selection by element ID.
+        self.api_jump = self.api_jump.wrapping_add(1);
+        cx.notify();
+    }
+
     pub(super) fn set_navigation_memory(&mut self, memory: SettingsNavigationMemory) {
         self.navigation_memory = memory;
     }
@@ -401,6 +414,10 @@ impl SettingsView {
             plugin_settings: None,
             window_hidden: true,
             navigation_memory: SettingsNavigationMemory::default(),
+            #[cfg(target_os = "windows")]
+            api_panel: None,
+            #[cfg(target_os = "windows")]
+            api_jump: 0,
             applied_theme: None,
             language_select,
             theme_select,

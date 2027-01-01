@@ -452,6 +452,8 @@ pub(super) fn run_service(
             } => {
                 let runtime_settings = ModelSettings {
                     mirror: settings.mirror,
+                    mutsumi_stage_outfit: settings.mutsumi_stage_outfit,
+                    mutsumi_auto_sit: settings.mutsumi_auto_sit,
                     mirror_pointer_tracking_horizontal: settings.mirror_pointer_tracking_horizontal,
                     mirror_pointer_tracking_vertical: settings.mirror_pointer_tracking_vertical,
                     ignore_keyboard: settings.ignore_keyboard,
