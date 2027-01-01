@@ -30,7 +30,7 @@ impl Cue {
     pub fn label(self) -> &'static str {
         match self {
             Self::Guitar => "弹吉他",
-            Self::Juice => "喝芒果汁",
+            Self::Juice => "喝果汁",
             Self::Desk => "趴桌休息",
             Self::Left => "向左走",
             Self::Right => "向右走",
@@ -318,6 +318,7 @@ mod tests {
 
     #[test]
     fn model_can_request_one_action_with_a_text_reply() {
+        assert_eq!(Cue::Juice.label(), "喝果汁");
         let reply = exchange(
             "",
             "200 OK",
@@ -421,6 +422,11 @@ mod tests {
             assert!(system.contains("融合后"));
             assert!(system.contains("吉他手"));
             assert!(system.contains("看不到"));
+            // The model receives action intent, never art direction or UI notes.
+            for detail in ["果切", "芒果", "吸管", "透明杯"] {
+                assert!(!system.contains(detail), "unexpected prop detail: {detail}");
+            }
+            assert!(!json.to_string().contains("local-only-action-note"));
             assert_eq!(system.contains("[[pet:"), actions);
             assert_eq!(system.contains("不能触发桌宠动作"), !actions);
             assert_eq!(messages.iter().filter(|m| m["role"] == "system").count(), 1);
@@ -433,7 +439,7 @@ mod tests {
             .map(|i| Turn {
                 question: i.to_string(),
                 answer: "好".into(),
-                action_note: None,
+                action_note: Some("local-only-action-note"),
             })
             .collect::<Vec<_>>();
         let result = profile.send(&history, "在吗？");

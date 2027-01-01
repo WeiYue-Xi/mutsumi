@@ -2,9 +2,10 @@
 use crate::ai_service::{Cue, DEEPSEEK, LOCAL, MAX_INPUT, Profile, Turn};
 use bongocat_overlay::{PetAction, ProductOverlaySession};
 use gpui_kit::{
-    AnyView, App, AppContext, Context, Entity, Global, Render, ScrollHandle, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
-    base::{SelectableText, TextSelection},
+    AnyView, App, AppContext, Context, Entity, Global, Image, ImageFormat, Render, ScrollHandle,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
+    base::{SelectableText, StyledExt, TextSelection},
+    canvas,
     component::{
         ActiveTheme, Disableable, Root, Theme,
         button::{Button, ButtonVariants},
@@ -15,6 +16,7 @@ use gpui_kit::{
     prelude::*,
     px, size,
 };
+use std::sync::{Arc, LazyLock};
 
 const FLASH: &str = "deepseek-v4-flash";
 struct ApiSettings {
@@ -186,10 +188,15 @@ impl Render for ApiSettings {
                 "连接和密钥仅保存在 Windows 凭据管理器中。更换地址需要重新输入密钥。",
             ))
             .child(
-                div().flex().items_center().justify_between().gap_2()
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
                     .child("允许 AI 控制小睦动作")
                     .child(
-                        Switch::new("pet-actions").checked(self.actions)
+                        Switch::new("pet-actions")
+                            .checked(self.actions)
                             .on_click(cx.listener(|view, checked: &bool, _, cx| {
                                 view.actions = *checked;
                                 view.status = "点击「保存设置」后生效。";
@@ -197,7 +204,9 @@ impl Render for ApiSettings {
                             })),
                     ),
             )
-            .child(hint("每次回复最多触发一个动作，可弹吉他、喝芒果汁、趴桌、左右走动或停止。手动操作优先。"))
+            .child(hint(
+                "每次回复最多触发一个动作，可弹吉他、喝果汁、趴桌、左右走动或停止。手动操作优先。",
+            ))
             .child(hint(
                 "保存或清除配置会重置当前对话。只有发送消息时才会连接模型。",
             ))
@@ -441,34 +450,79 @@ impl Chat {
     }
 }
 
+const REPLY_AVATAR: f32 = 34.;
+const AVATAR_GAP: f32 = 9.;
+
+static CHAT_FLOWER: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../../resources/icons/mutsumi-flower.png").to_vec(),
+    ))
+});
+
+fn mutsumi_avatar(diameter: f32) -> gpui_kit::Div {
+    // The supplied chat icon has a pale margin and a black line at the right.
+    // Zoom inside the circular viewport without modifying the original PNG.
+    div().size(px(diameter)).flex_none().child(
+        canvas(
+            |_, window, cx| CHAT_FLOWER.clone().use_render_image(window, cx),
+            |bounds, image, window, _| {
+                if let Some(image) = image {
+                    let width = bounds.size.width;
+                    let frame = bounds.dilate(width * 0.04);
+                    let _ = window.paint_image(bounds, frame, (width / 2.).into(), image, 0, false);
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
 impl Render for Chat {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let message = |index: usize, user: bool, content: &str| {
+        let reply_row = || {
             div()
                 .flex()
                 .w_full()
                 .flex_none()
-                .when(user, |row| row.justify_end())
-                .child(
-                    div()
-                        .max_w(gpui_kit::relative(0.88))
-                        .min_w_0()
-                        .px_3()
-                        .py_2()
-                        .rounded_lg()
-                        .bg(if user { theme.primary } else { theme.muted })
-                        .text_color(if user {
-                            theme.primary_foreground
+                .items_start()
+                .gap(px(AVATAR_GAP))
+                .child(mutsumi_avatar(REPLY_AVATAR).debug_selector(|| "reply-avatar".into()))
+        };
+        let message = |index: usize, user: bool, content: &str| {
+            let row = if user {
+                div().flex().w_full().flex_none().justify_end()
+            } else {
+                reply_row()
+            };
+            row.child(
+                div()
+                    .debug_selector(|| {
+                        if user {
+                            "question-bubble"
                         } else {
-                            theme.foreground
-                        })
-                        .whitespace_normal()
-                        .child(SelectableText::new(
-                            (if user { "question" } else { "reply" }, index),
-                            content.to_owned(),
-                        )),
-                )
+                            "reply-bubble"
+                        }
+                        .into()
+                    })
+                    .max_w(gpui_kit::relative(0.84))
+                    .min_w_0()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(if user { theme.primary } else { theme.muted })
+                    .text_color(if user {
+                        theme.primary_foreground
+                    } else {
+                        theme.foreground
+                    })
+                    .whitespace_normal()
+                    .child(SelectableText::new(
+                        (if user { "question" } else { "reply" }, index),
+                        content.to_owned(),
+                    )),
+            )
         };
         let mut history = div()
             .id("messages")
@@ -481,15 +535,21 @@ impl Render for Chat {
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         if self.turns.is_empty() && self.pending.is_none() {
-            history = history.child(div().pt_6().text_center().child(
-                if self.profile.as_ref().is_some_and(|p| p.actions) {
+            history = if let Some(profile) = &self.profile {
+                let greeting = if profile.actions {
                     "我在。可以试试对我说「小睦，弹会儿吉他吧」。"
-                } else if self.profile.is_some() {
-                    "我在。想聊点什么？"
                 } else {
-                    "请先打开「API 设置」，保存聊天服务。"
-                },
-            ));
+                    "我在。想聊点什么？"
+                };
+                history.child(message(0, false, greeting))
+            } else {
+                history.child(
+                    div()
+                        .pt_6()
+                        .text_center()
+                        .child("请先打开「API 设置」，保存聊天服务。"),
+                )
+            };
         }
         for (i, turn) in self.turns.iter().enumerate() {
             history = history
@@ -498,6 +558,7 @@ impl Render for Chat {
             if let Some(note) = turn.action_note {
                 history = history.child(
                     div()
+                        .pl(px(REPLY_AVATAR + AVATAR_GAP))
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(format!("小睦 · {note}")),
@@ -507,7 +568,15 @@ impl Render for Chat {
         if let Some(question) = &self.pending {
             history = history
                 .child(message(self.turns.len(), true, question))
-                .child("小睦正在思考…");
+                .child(
+                    reply_row().child(
+                        div()
+                            .py_2()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child("小睦正在思考…"),
+                    ),
+                );
         }
         div()
             .size_full()
@@ -529,16 +598,14 @@ impl Render for Chat {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(mutsumi_avatar(40.).debug_selector(|| "chat-avatar".into()))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(if self.profile.is_some() {
-                                "若叶睦"
-                            } else {
-                                "尚未配置"
-                            }),
+                            .font_semibold()
+                            .child("若叶睦"),
                     )
                     .child(
                         Button::new("clear")
@@ -645,6 +712,16 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn bundled_chat_avatar_decodes_offline(cx: &mut TestAppContext) {
+        let image = cx
+            .update(|cx| CHAT_FLOWER.to_image_data(cx.svg_renderer()))
+            .unwrap();
+        assert_eq!(image.frame_count(), 1);
+        let dimensions = image.size(0);
+        assert!(dimensions.width.0 >= 80 && dimensions.height.0 >= 80);
+    }
+
+    #[gpui_kit::test]
     fn hovering_after_a_missed_mouse_up_does_not_extend_chat_selection(cx: &mut TestAppContext) {
         use gpui_kit::{Modifiers, MouseButton, point};
 
@@ -665,7 +742,16 @@ mod tests {
             Root::new(chat, window, cx)
         });
         visual.update(|window, cx| window.render_frame(cx));
-        let reply = scroll.bounds_for_item(1).expect("reply row");
+        let avatar = visual.debug_bounds("reply-avatar").expect("reply avatar");
+        let reply = visual.debug_bounds("reply-bubble").expect("reply bubble");
+        assert!(visual.debug_bounds("chat-avatar").is_some());
+        assert_eq!(avatar.size.width, px(REPLY_AVATAR));
+        assert!(avatar.right() < reply.left());
+        assert_eq!(avatar.left(), scroll.bounds_for_item(1).unwrap().left());
+        let question = visual
+            .debug_bounds("question-bubble")
+            .expect("user message");
+        assert_eq!(question.right(), scroll.bounds_for_item(0).unwrap().right());
         let at = |x| point(reply.left() + px(x), reply.center().y);
         let modifiers = Modifiers::default();
         let selected = |window: &mut Window, cx: &mut App| {

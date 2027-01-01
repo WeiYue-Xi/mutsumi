@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 internal static class MutsumiLauncher
 {
-    internal const string Version = "2.4.2";
+    internal const string Version = "2.4.3";
     private const string Target = @"E:\Desktop-Mutsumi\BongoCat\target\debug\bongocat-app.exe";
 
     [STAThread]

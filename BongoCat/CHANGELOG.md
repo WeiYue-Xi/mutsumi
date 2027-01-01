@@ -4,7 +4,7 @@
 
 ### ✨ Features
 
-- On Windows, scroll to resize the pet or right-click for a radial menu with walking, pinning and visibility controls. The supported Mutsumi model keeps playing guitar while music plays in QQ Music or another supported player. Guitar and desk rests are also available on demand or at random while idle.
+- On Windows, scroll to resize the pet or right-click for the radial menu. Mutsumi can sit on a window edge, play guitar along with music and change outfits when the matching artwork is installed. Connect a chat service to talk with her in a window featuring her yellow flower avatar and optionally let her respond with gestures.
 
 ## 2.4.1 - 2026-10-28
 
