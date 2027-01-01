@@ -1,4 +1,6 @@
 //! Chat completions with one optional, strictly enumerated desktop pet gesture.
+mod persona;
+
 use serde::{Deserialize, Serialize};
 use std::{io::Read, time::Duration};
 use url::{Host, Url};
@@ -9,14 +11,6 @@ pub const MAX_TURNS: usize = 8;
 pub const MAX_INPUT: usize = 4000;
 const MAX_BYTES: usize = 1024 * 1024;
 const PRODUCTION: bool = cfg!(feature = "production");
-
-const CHAT_PROMPT: &str = "你是桌面伙伴小睦。语气安静、温和，回答自然简洁。默认用中文，尊重用户指定的语言。你看不到用户的桌面，不能操作电脑。";
-const ACTION_PROMPT: &str = concat!(
-    "你可以控制自己的桌宠动作。当用户希望你做动作时，请在自然回复后另起最后一行，原样写一个对应标记。聊天情境十分合适时也可偶尔主动做一个动作。",
-    "可用标记为 [[pet:guitar]] 弹吉他、[[pet:juice]] 喝不加果切的芒果汁、[[pet:desk]] 趴桌休息、[[pet:left]] 向左走、[[pet:right]] 向右走、[[pet:stop]] 停止当前动作。",
-    "例如用户说“喝点果汁吧”，请按下面两行回复：\n嗯，芒果汁。\n[[pet:juice]]\n",
-    "标记独占最后一行，不要加引号、句号或代码块。普通聊天、否定请求、引用、翻译或讨论动作时不要添加标记。不要承诺执行列表以外的行为。"
-);
 
 fn actions_enabled() -> bool {
     true
@@ -195,11 +189,7 @@ impl Profile {
         if question.trim().is_empty() || question.chars().count() > MAX_INPUT {
             return Err("每次请输入 1 至 4000 个字。");
         }
-        let system = if self.actions {
-            format!("{CHAT_PROMPT}\n{ACTION_PROMPT}")
-        } else {
-            format!("{CHAT_PROMPT}当前仅可聊天，不能触发桌宠动作。")
-        };
+        let system = persona::system_prompt(self.actions);
         let mut messages = vec![Message {
             role: "system",
             content: &system,
@@ -380,8 +370,18 @@ mod tests {
         status: &'static str,
         body: &'static str,
     ) -> Result<Reply, &'static str> {
+        exchange_with_actions(key, status, body, true)
+    }
+
+    fn exchange_with_actions(
+        key: &str,
+        status: &'static str,
+        body: &'static str,
+        actions: bool,
+    ) -> Result<Reply, &'static str> {
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let profile = example(&format!("http://{}/v1/", server.local_addr().unwrap()), key);
+        let mut profile = example(&format!("http://{}/v1/", server.local_addr().unwrap()), key);
+        profile.actions = actions;
         let authorized = !key.is_empty();
         let mock = thread::spawn(move || {
             let (mut socket, _) = server.accept().unwrap();
@@ -416,12 +416,14 @@ mod tests {
             let messages = json["messages"].as_array().unwrap();
             assert_eq!(messages.len(), 2 * MAX_TURNS + 2);
             assert_eq!(messages[0]["role"], "system");
-            assert!(
-                messages[0]["content"]
-                    .as_str()
-                    .unwrap()
-                    .contains("[[pet:juice]]")
-            );
+            let system = messages[0]["content"].as_str().unwrap();
+            assert!(system.contains("若叶睦"));
+            assert!(system.contains("融合后"));
+            assert!(system.contains("吉他手"));
+            assert!(system.contains("看不到"));
+            assert_eq!(system.contains("[[pet:"), actions);
+            assert_eq!(system.contains("不能触发桌宠动作"), !actions);
+            assert_eq!(messages.iter().filter(|m| m["role"] == "system").count(), 1);
             assert_eq!(messages[1]["content"], "2");
             assert_eq!(messages[2]["role"], "assistant");
             assert_eq!(messages.last().unwrap()["content"], "在吗？");
@@ -437,6 +439,19 @@ mod tests {
         let result = profile.send(&history, "在吗？");
         mock.join().unwrap();
         result
+    }
+
+    #[test]
+    fn disabling_actions_keeps_the_persona_and_blocks_returned_cues() {
+        let reply = exchange_with_actions(
+            "",
+            "200 OK",
+            r#"{"choices":[{"message":{"content":"……我在。\n[[pet:guitar]]"}}]}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(reply.text, "……我在。");
+        assert_eq!(reply.cue, None);
     }
 
     #[test]

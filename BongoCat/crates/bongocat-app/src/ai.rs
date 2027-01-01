@@ -4,7 +4,7 @@ use bongocat_overlay::{PetAction, ProductOverlaySession};
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, Global, Render, ScrollHandle, TitlebarOptions,
     WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
-    base::SelectableText,
+    base::{SelectableText, TextSelection},
     component::{
         ActiveTheme, Disableable, Root, Theme,
         button::{Button, ButtonVariants},
@@ -517,17 +517,28 @@ impl Render for Chat {
             .p_4()
             .bg(theme.background)
             .text_color(theme.foreground)
+            .on_mouse_move(|event, window, cx| {
+                // Mouse-up can be lost outside the window. End the drag before
+                // the root selection layer extends it, keeping any selected text.
+                if !event.dragging() {
+                    TextSelection::end(window, cx);
+                }
+            })
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .child(
-                        div().flex_1().min_w_0().truncate().child(
-                            self.profile
-                                .as_ref()
-                                .map_or_else(|| "尚未配置".to_string(), |p| p.model.clone()),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(if self.profile.is_some() {
+                                "若叶睦"
+                            } else {
+                                "尚未配置"
+                            }),
                     )
                     .child(
                         Button::new("clear")
@@ -631,6 +642,49 @@ mod tests {
         }
         assert!(!may_act(None, None));
         assert!(!may_act(None, Some((2, 4))));
+    }
+
+    #[gpui_kit::test]
+    fn hovering_after_a_missed_mouse_up_does_not_extend_chat_selection(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point};
+
+        cx.update(gpui_kit::init);
+        let scroll = ScrollHandle::new();
+        let history = scroll.clone();
+        let (_, visual) = cx.add_window_view(move |window, cx| {
+            let chat = cx.new(|cx| {
+                let mut chat = Chat::new(window, cx, Ok(None));
+                chat.scroll = history;
+                chat.turns.push(Turn {
+                    question: "在吗".into(),
+                    answer: "我在这里，刚才在弹琴。".into(),
+                    action_note: None,
+                });
+                chat
+            });
+            Root::new(chat, window, cx)
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        let reply = scroll.bounds_for_item(1).expect("reply row");
+        let at = |x| point(reply.left() + px(x), reply.center().y);
+        let modifiers = Modifiers::default();
+        let selected = |window: &mut Window, cx: &mut App| {
+            window.render_frame(cx);
+            TextSelection::selected_text(window, cx)
+        };
+
+        // Release outside the window: the next move is the first evidence of release.
+        visual.simulate_mouse_down(at(13.), MouseButton::Left, modifiers);
+        visual.simulate_mouse_move(at(72.), None, modifiers);
+        assert!(visual.update(selected).is_empty());
+
+        visual.simulate_mouse_down(at(13.), MouseButton::Left, modifiers);
+        visual.simulate_mouse_move(at(72.), Some(MouseButton::Left), modifiers);
+        let manual = visual.update(selected);
+        assert!(!manual.is_empty());
+        visual.simulate_mouse_move(at(155.), None, modifiers);
+        assert_eq!(visual.update(selected), manual);
+        visual.simulate_mouse_up(at(155.), MouseButton::Left, modifiers);
     }
 
     #[gpui_kit::test]
