@@ -72,7 +72,21 @@ pub use rendering::walk::WalkSample;
 pub const DAYDREAM_DURATION: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GardenStage {
+    Sow,
+    Wait,
+    Water,
+    Watch,
+    Nap,
+    Harvest,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdlePose {
+    Garden {
+        stage: GardenStage,
+        elapsed: Duration,
+    },
     /// Perched on a window edge.
     WindowSeat {
         elapsed: Duration,
@@ -83,6 +97,7 @@ pub enum IdlePose {
         elapsed: Duration,
         seat: Option<Duration>,
     },
+    ChairHug(Duration),
     Desk(Duration),
     Guitar(Duration),
     /// An unbounded performance. Only the blend clock winds down on pause.
@@ -98,14 +113,19 @@ impl IdlePose {
         match self {
             Self::Music { elapsed, blend } => Some((elapsed, blend)),
             Self::Guitar(t) => Some((t, t.min(DAYDREAM_DURATION.saturating_sub(t)))),
-            Self::Desk(_) | Self::Juice { .. } | Self::WindowSeat { .. } => None,
+            Self::Garden { .. }
+            | Self::ChairHug(_)
+            | Self::Desk(_)
+            | Self::Juice { .. }
+            | Self::WindowSeat { .. } => None,
         }
     }
 
     fn elapsed(self) -> Duration {
         match self {
-            Self::Desk(t) | Self::Guitar(t) => t,
+            Self::ChairHug(t) | Self::Desk(t) | Self::Guitar(t) => t,
             Self::Music { elapsed, .. }
+            | Self::Garden { elapsed, .. }
             | Self::Juice { elapsed, .. }
             | Self::WindowSeat { elapsed, .. } => elapsed,
         }

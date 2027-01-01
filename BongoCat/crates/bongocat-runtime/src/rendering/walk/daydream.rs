@@ -4,12 +4,15 @@ use super::*;
 use bongocat_render::{DrawableSnapshot, TextureId};
 use std::time::Duration;
 
+pub(super) mod garden;
 mod guitar;
 mod hands;
+mod hug;
 mod juice;
 mod props;
 mod stage;
 pub(super) use stage::Stage;
+pub(super) const STAGE_SCALE: f32 = 0.915;
 
 pub(super) struct Daydream {
     texture: TextureId,
@@ -18,6 +21,9 @@ pub(super) struct Daydream {
     eye_interiors: [DrawableId; 4],
     lashes: [DrawableId; 2],
     mouth: DrawableId,
+    chair: Vec<DrawableSnapshot>,
+    garden: Vec<(garden::Part, DrawableSnapshot)>,
+    brows: [DrawableId; 2],
     art: Vec<DrawableSnapshot>,
     instrument: Vec<DrawableSnapshot>,
     drink: Vec<DrawableSnapshot>,
@@ -85,6 +91,12 @@ impl Daydream {
                 model.drawable_id("eyelash_R")?,
             ],
             mouth: model.drawable_id("mouth")?,
+            chair: Vec::new(),
+            garden: Vec::new(),
+            brows: [
+                model.drawable_id("eyebrow_L")?,
+                model.drawable_id("eyebrow_R")?,
+            ],
             art: Vec::new(),
             instrument: Vec::new(),
             drink: Vec::new(),
@@ -99,14 +111,21 @@ impl Daydream {
             snapshot.drawables.len() + self.art.len() + self.instrument.len(),
             self.texture,
         );
-        self.hands.prepare(
-            snapshot.drawables.len() + self.art.len() + self.instrument.len() + self.drink.len(),
-            self.texture,
-        );
-        self.append(snapshot, None);
+        let first =
+            snapshot.drawables.len() + self.art.len() + self.instrument.len() + self.drink.len();
+        self.chair = hug::chair(first, self.texture);
+        let first = first + self.chair.len();
+        self.garden = garden::art::build(first, self.texture);
+        self.hands.prepare(first + self.garden.len(), self.texture);
+        self.append(snapshot, None, None);
     }
 
-    pub(super) fn append(&self, snapshot: &mut RenderSnapshot, rest: Option<IdlePose>) {
+    pub(super) fn append(
+        &self,
+        snapshot: &mut RenderSnapshot,
+        rest: Option<IdlePose>,
+        seat_scale: Option<f32>,
+    ) {
         let start = snapshot.drawables.len();
         snapshot.drawables.extend_from_slice(&self.art);
         let split = snapshot.drawables.len();
@@ -121,8 +140,19 @@ impl Daydream {
         if let Some(sip) = &sip {
             sip.place(&mut snapshot.drawables[glass..]);
         }
+        let back = snapshot.drawables.len();
+        snapshot.drawables.extend_from_slice(&self.chair);
+        if let Some(hug) = playing.as_ref().and_then(|g| g.hug) {
+            for mesh in &mut snapshot.drawables[back..] {
+                mesh.visible = hug.weight > 0.;
+                mesh.opacity = smooth((hug.weight * 1.65).min(1.));
+            }
+        }
+        snapshot
+            .drawables
+            .extend(self.garden.iter().map(|(_, mesh)| mesh.clone()));
         self.hands
-            .append(snapshot, rest, playing.as_ref(), sip.as_ref());
+            .append(snapshot, rest, playing.as_ref(), sip.as_ref(), seat_scale);
         let Some(IdlePose::Desk(t)) = rest else {
             return;
         };
@@ -170,16 +200,24 @@ impl Daydream {
             || playing.as_ref().map_or(lean.weight, |g| g.weight),
             |s| s.weight,
         );
-        let closed = sip
-            .as_ref()
-            .map_or_else(|| smooth((w / 0.75).min(1.0)), |s| s.blink);
+        let hug = playing.as_ref().and_then(|g| g.hug);
+        let closed = if let Some(h) = hug {
+            h.eyelids
+        } else {
+            sip.as_ref()
+                .map_or_else(|| smooth((w / 0.75).min(1.)), |s| s.blink)
+        };
         for part in &mut snapshot.drawables {
             part.dynamic_flags.vertex_positions_changed = true;
             let id = part.id;
             let interior = self.eye_interiors.contains(&id);
             let lash = self.lashes.contains(&id);
             if interior {
-                part.opacity *= 1.0 - closed;
+                part.opacity *= if hug.is_some() {
+                    1. - smooth(((closed - 0.73) / 0.24).clamp(0., 1.))
+                } else {
+                    1.0 - closed
+                };
                 part.visible &= closed < 1.0;
                 part.dynamic_flags.opacity_changed = true;
                 part.dynamic_flags.visibility_changed = true;
@@ -217,6 +255,13 @@ impl Daydream {
                 continue;
             }
             if self.lower.contains(&id) {
+                if let Some(h) = hug
+                    && id != self.lower[2]
+                {
+                    for v in &mut part.vertices {
+                        v.position = h.lap(v.position, id == self.lower[0]);
+                    }
+                }
                 if id == self.lower[2] {
                     part.opacity *= 1.0 - w;
                     part.visible &= w < 1.0;
@@ -244,6 +289,17 @@ impl Daydream {
                         s.head(x, y)
                     }
                 } else if let Some(guitar) = &playing {
+                    if let Some(h) = hug {
+                        if self.brows.contains(&id) {
+                            y += 0.002 - 0.27 * (x.abs() - 0.077);
+                        } else if id == self.mouth {
+                            x *= 0.77;
+                            y += 0.002 - 11.0 * x * x;
+                        } else if self.eye_interiors[2..].contains(&id) {
+                            y -= 0.008 * (1. - closed);
+                            x -= 0.004 * h.settle;
+                        }
+                    }
                     if self.torso.contains(&id) {
                         [x, y]
                     } else {

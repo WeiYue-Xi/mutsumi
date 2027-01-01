@@ -8,6 +8,7 @@
 #[cfg(target_os = "windows")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetAction {
+    ChairHug,
     Guitar,
     Desk,
     Juice,

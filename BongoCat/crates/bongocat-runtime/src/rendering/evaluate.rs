@@ -142,6 +142,8 @@ impl RuntimeRenderer {
                 crate::IdlePose::Music { .. }
                     | crate::IdlePose::WindowSeat { music: Some(_), .. }
                     | crate::IdlePose::Desk(_)
+                    | crate::IdlePose::ChairHug(_)
+                    | crate::IdlePose::Garden { .. }
                     | crate::IdlePose::Juice { .. }
                     | crate::IdlePose::Guitar(_)
             )

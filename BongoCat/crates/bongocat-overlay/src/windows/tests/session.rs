@@ -77,6 +77,7 @@ fn hover_hide_hit_tests_the_pointer_position_rather_than_the_model_position() {
         placement: OverlayPlacementConstraint::default(),
         seat: Default::default(),
         walk: auto_walk::Walk::default(),
+        garden: Default::default(),
         music: None,
         session_started: Instant::now(),
     };
@@ -249,6 +250,7 @@ fn window_mode_numeric_scale_uses_model_size_instead_of_saved_geometry() {
         placement: OverlayPlacementConstraint::default(),
         seat: Default::default(),
         walk: auto_walk::Walk::default(),
+        garden: Default::default(),
         music: None,
         session_started: Instant::now(),
     };

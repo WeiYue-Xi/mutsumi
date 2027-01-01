@@ -13,7 +13,7 @@ pub(in crate::rendering::walk) struct Stage {
 }
 
 #[derive(Clone, Copy)]
-enum Part {
+pub(super) enum Part {
     Dress,
     Leg(f32),
     Sleeve(f32, bool),
@@ -117,25 +117,30 @@ fn side_view(start: usize, clothes: TextureId, side: TextureId) -> profile::Prof
 }
 
 impl Stage {
+    pub(super) fn part(&self, id: DrawableId) -> Option<Part> {
+        self.front
+            .iter()
+            .find(|(_, m)| m.id == id)
+            .map(|(part, _)| *part)
+    }
+
     pub(in crate::rendering::walk) fn seated_point(
         &self,
         id: DrawableId,
         [x, y]: [f32; 2],
         time: f32,
-        playing: bool,
     ) -> [f32; 2] {
         let Some((part, _)) = self.front.iter().find(|(_, m)| m.id == id) else {
             return [x, y];
         };
         // Stage vertices already include the bonnet's uniform scale.
-        let point = [x / 0.915, (y + 0.475) / 0.915 - 0.475];
+        let point = [x / STAGE_SCALE, (y + 0.475) / STAGE_SCALE - 0.475];
         let [u, v] = match *part {
             Part::Leg(side) => rig::seated_leg(point, side, time),
             Part::Dress => rig::seated_skirt(point),
-            Part::Sleeve(side, _) | Part::Palm(side) if !playing => rig::seated_arm(point, side),
             _ => return [x, y],
         };
-        [u * 0.915, (v + 0.475) * 0.915 - 0.475]
+        [u * STAGE_SCALE, (v + 0.475) * STAGE_SCALE - 0.475]
     }
 
     pub(in crate::rendering::walk) fn prepare(
@@ -266,6 +271,7 @@ impl Stage {
         anchor: Option<Anchor>,
         pose: Option<&Pose>,
         rest: Option<IdlePose>,
+        seated: bool,
     ) {
         let start = snapshot.drawables.len();
         snapshot
@@ -298,20 +304,26 @@ impl Stage {
             },
             |s| s.weight,
         );
+        let support = hands::Support::new(seated.then_some(STAGE_SCALE), weight);
         let desk = matches!(rest, Some(IdlePose::Desk(_)));
+        let hug = playing.as_ref().and_then(|g| g.hug);
         for ((part, _), mesh) in self.front.iter().zip(&mut snapshot.drawables[start..]) {
             mesh.visible = true;
             mesh.dynamic_flags.vertex_positions_changed = true;
             match *part {
-                Part::Palm(_) if hands::turned(weight) => mesh.visible = false,
+                Part::Palm(_) if seated || hands::turned(weight) => mesh.visible = false,
                 Part::Leg(_) if desk => {
                     mesh.opacity = smooth(((1. - weight) * 5.).clamp(0., 1.));
                     mesh.visible = mesh.opacity > 0.;
                 }
+                Part::Sleeve(side, true) if hands::turned(weight) && hug.is_some() => {
+                    mesh.render_order = hug::sleeve_order(side);
+                }
                 Part::Sleeve(side, true)
-                    if hands::turned(weight) && (desk || sip.is_some() || side < 0.) =>
+                    if support.is_some()
+                        || (hands::turned(weight) && (desk || sip.is_some() || side < 0.)) =>
                 {
-                    mesh.render_order = guitar::HANDS + 8
+                    mesh.render_order = guitar::HANDS + 8;
                 }
                 _ => {}
             }
@@ -337,19 +349,22 @@ impl Stage {
                         };
                         std::array::from_fn(|i| start[i] + weight * (target[i] - start[i]))
                     }
-                    Part::Palm(side) | Part::Sleeve(side, _) => {
-                        if let Some(s) = &sip {
-                            s.arm([x, y], side)
-                        } else {
-                            arm_position([x, y], side, weight, playing.as_ref())
-                        }
-                    }
+                    Part::Palm(side) | Part::Sleeve(side, _) => hands::sleeve_point(
+                        [x, y],
+                        side,
+                        weight,
+                        playing.as_ref(),
+                        sip.as_ref(),
+                        support,
+                    ),
                     Part::Dress if desk => {
                         let [u, w] = leaning_torso(x, y);
                         [x + weight * (u - x), (y + weight * (w - y)).max(-0.475)]
                     }
                     Part::Leg(_) if desk => [x, (y - 0.328 * weight).max(-0.475)],
-                    _ => [x, y],
+                    Part::Dress | Part::Leg(_) => {
+                        hug.map_or([x, y], |h| h.lap([x, y], matches!(part, Part::Leg(_))))
+                    }
                 };
                 if let Some(p) = pose {
                     v.position = walk_point(*part, v.position, p);
@@ -357,7 +372,11 @@ impl Stage {
             }
         }
         // Make room for the bonnet without changing the window or the sole line.
-        let scale = if desk { 0.915 + 0.085 * weight } else { 0.915 };
+        let scale = if desk {
+            STAGE_SCALE + (1. - STAGE_SCALE) * weight
+        } else {
+            STAGE_SCALE
+        };
         for m in &mut snapshot.drawables {
             if !m.visible {
                 continue;

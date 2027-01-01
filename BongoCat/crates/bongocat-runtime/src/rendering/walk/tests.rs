@@ -4,7 +4,7 @@ use super::*;
 fn only_music_can_hold_the_guitar_past_ten_seconds() {
     let slot = WalkInput::default();
     slot.bind(Some(7), false);
-    for pose in [IdlePose::Desk, IdlePose::Guitar] {
+    for pose in [IdlePose::Desk, IdlePose::Guitar, IdlePose::ChairHug] {
         assert!(slot.daydream(7, Some(pose(std::time::Duration::from_millis(9_999)))));
         assert!(!slot.daydream(7, Some(pose(std::time::Duration::from_secs(10)))));
     }
@@ -23,10 +23,15 @@ fn only_music_can_hold_the_guitar_past_ten_seconds() {
 #[test]
 fn daydream_only_overrides_a_matching_active_rig_and_resets_on_switch() {
     let slot = WalkInput::default();
+    let expired = IdlePose::Garden {
+        stage: crate::GardenStage::Water,
+        elapsed: crate::DAYDREAM_DURATION,
+    };
     let elapsed = Some(IdlePose::Desk(std::time::Duration::from_secs(1)));
     assert!(!slot.daydream(7, elapsed));
     slot.bind(Some(7), false);
     slot.set(WalkSample::new(7, 0.16, 0.25));
+    assert!(!slot.daydream(7, Some(expired)));
     assert!(!slot.daydream(6, elapsed));
     assert!(slot.daydream(7, elapsed));
     assert_eq!(slot.sample(7, false), (None, elapsed, [0.; 2]));

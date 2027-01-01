@@ -9,6 +9,7 @@
 mod auto_walk;
 mod cover_capture;
 mod daydream;
+mod garden;
 mod geometry;
 mod hit_region;
 mod pipelines;

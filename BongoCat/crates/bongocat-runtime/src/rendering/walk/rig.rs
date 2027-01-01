@@ -109,6 +109,7 @@ impl WalkRig {
                     dressed.then(|| stage.anchor(snapshot)),
                     None,
                     None,
+                    false,
                 );
             }
         }
@@ -141,6 +142,12 @@ impl WalkRig {
             self.dressed = dressed;
         }
         soften_uniform(snapshot, self.torso);
+        let (garden, rest) = match rest {
+            Some(IdlePose::Garden { stage, elapsed }) => {
+                (Some(daydream::garden::Garden::new(stage, elapsed)), None)
+            }
+            _ => (None, rest),
+        };
         let (seated, rest) = match rest {
             Some(IdlePose::WindowSeat { elapsed, music }) => (
                 Some(elapsed.as_secs_f32()),
@@ -170,10 +177,36 @@ impl WalkRig {
             }
         }
         if let Some(daydream) = &self.daydream {
-            daydream.append(snapshot, rest);
+            // A seated pose uses the clipped sleeves and back-of-hand layers,
+            // including the frames where the hands leave or return to the sill.
+            if seated.is_some() {
+                for part in &mut snapshot.drawables {
+                    if part.id == self.left_arm || part.id == self.right_arm {
+                        part.visible = false;
+                        part.dynamic_flags.visibility_changed = true;
+                    }
+                }
+            }
+            let seat_scale = seated.map(|_| {
+                if anchor.is_some() {
+                    daydream::STAGE_SCALE
+                } else {
+                    1.
+                }
+            });
+            daydream.append(snapshot, rest, seat_scale);
         }
         if let Some(stage) = &self.stage {
-            stage.append(snapshot, anchor, pose, rest);
+            stage.append(snapshot, anchor, pose, rest, seated.is_some());
+        }
+        if let (Some(garden), Some(daydream)) = (garden, &self.daydream) {
+            self.walking = true;
+            daydream.grow(
+                snapshot,
+                &garden,
+                self.stage.as_ref().filter(|_| dressed),
+                [self.left_arm, self.right_arm],
+            );
         }
         if let Some(time) = seated {
             self.walking = true;
@@ -189,12 +222,10 @@ impl WalkRig {
                         [x, y] = seated_leg([x, y], x.signum(), time);
                     } else if id == self.skirt {
                         [x, y] = seated_skirt([x, y]);
-                    } else if rest.is_none() && (id == self.left_arm || id == self.right_arm) {
-                        [x, y] = seated_arm([x, y], if id == self.left_arm { -1. } else { 1. });
                     } else if let Some(stage) = &self.stage
                         && dressed
                     {
-                        [x, y] = stage.seated_point(id, [x, y], time, rest.is_some());
+                        [x, y] = stage.seated_point(id, [x, y], time);
                     }
                     v.position = [x, y];
                 }
@@ -280,14 +311,6 @@ pub(super) fn seated_skirt([x, y]: [f32; 2]) -> [f32; 2] {
     [
         x * (1. + hem * 0.15),
         y + hem * (0.051 + 0.015 * (x / 0.14).powi(2)),
-    ]
-}
-
-pub(super) fn seated_arm([x, y]: [f32; 2], side: f32) -> [f32; 2] {
-    let reach = ((0.035 - y) / 0.19).clamp(0., 1.);
-    [
-        x + side * reach * 0.007,
-        y - reach * 0.033 + (-y - 0.122).max(0.) * 0.37,
     ]
 }
 

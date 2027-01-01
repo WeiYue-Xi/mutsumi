@@ -2,10 +2,15 @@
 //! belongs to IdleHide, not to this animation.
 use super::*;
 use crate::PetAction;
-use bongocat_runtime::{DAYDREAM_DURATION, IdlePose};
+use bongocat_runtime::{DAYDREAM_DURATION, GardenStage, IdlePose};
 use std::hash::{BuildHasher, RandomState};
 
-const DESKTOP_ACTIONS: &[PetAction] = &[PetAction::Guitar, PetAction::Desk, PetAction::Juice];
+const DESKTOP_ACTIONS: &[PetAction] = &[
+    PetAction::Guitar,
+    PetAction::Desk,
+    PetAction::Juice,
+    PetAction::ChairHug,
+];
 const SEATED_ACTIONS: &[PetAction] = &[PetAction::Guitar, PetAction::Juice];
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -17,12 +22,18 @@ struct Performance {
     release: Option<Duration>,
 }
 
+#[derive(Clone, Copy)]
+enum Action {
+    Pet(PetAction),
+    Garden(GardenStage),
+}
+
 #[derive(Default)]
 pub(crate) struct DaydreamClock {
     // Only explicit interactions invalidate pending replies, never a normal idle tick.
     pub(crate) interaction: u64,
     starts_at: Option<Duration>,
-    action: Option<PetAction>,
+    action: Option<Action>,
     manual: bool,
     music: Option<Performance>,
 }
@@ -32,7 +43,7 @@ impl DaydreamClock {
         self.reset();
         self.interaction = self.interaction.wrapping_add(1);
         self.starts_at = Some(now);
-        self.action = Some(action);
+        self.action = Some(Action::Pet(action));
         self.manual = true;
     }
 
@@ -48,7 +59,10 @@ impl DaydreamClock {
         // the desktop even when requested from a sill.
         self.manual
             && !(already_seated
-                && matches!(self.action, Some(PetAction::Guitar | PetAction::Juice)))
+                && matches!(
+                    self.action,
+                    Some(Action::Pet(PetAction::Guitar | PetAction::Juice))
+                ))
     }
 
     pub(super) fn seated(
@@ -66,7 +80,10 @@ impl DaydreamClock {
         {
             // A desktop rest cannot follow her onto a sill. Guitar and juice
             // can continue from the same frame if she sits down partway through.
-            if self.action == Some(PetAction::Desk) && !self.manual {
+            if self.action.is_some_and(
+                |action| !matches!(action, Action::Pet(p) if SEATED_ACTIONS.contains(&p)),
+            ) && !self.manual
+            {
                 self.reset();
             }
             let pose = self.pose_from(now, available || self.manual, playing, SEATED_ACTIONS);
@@ -79,6 +96,18 @@ impl DaydreamClock {
             *music = pose.and_then(IdlePose::guitar_timing);
         }
         seat
+    }
+
+    pub(super) fn start_garden(&mut self, stage: GardenStage) -> IdlePose {
+        self.action = Some(Action::Garden(stage));
+        IdlePose::Garden {
+            stage,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    pub(super) fn automatic_desktop(&self) -> bool {
+        !self.manual && self.music.is_none()
     }
 
     pub(crate) fn touch(&mut self) {
@@ -165,8 +194,15 @@ impl DaydreamClock {
             self.manual = false;
             return None;
         }
-        let action = self.action.get_or_insert_with(choose_action);
+        let action = match *self
+            .action
+            .get_or_insert_with(|| Action::Pet(choose_action()))
+        {
+            Action::Pet(action) => action,
+            Action::Garden(stage) => return Some(IdlePose::Garden { stage, elapsed }),
+        };
         Some(match action {
+            PetAction::ChairHug => IdlePose::ChairHug(elapsed),
             PetAction::Guitar => IdlePose::Guitar(elapsed),
             PetAction::Desk => IdlePose::Desk(elapsed),
             PetAction::Juice => IdlePose::Juice {
@@ -185,6 +221,37 @@ mod tests {
         IdlePose::WindowSeat {
             elapsed: now,
             music: None,
+        }
+    }
+
+    #[test]
+    fn garden_uses_the_same_duration_rearm_and_cancel_as_other_idles() {
+        let mut clock = DaydreamClock::default();
+        let stage = GardenStage::Water;
+        for music in [false, true] {
+            assert!(clock.pose(Duration::ZERO, true, true, false).is_none());
+            assert!(clock.pose(WAIT, true, true, false).is_some());
+            clock.start_garden(stage);
+            let elapsed = DAYDREAM_DURATION - Duration::from_millis(1);
+            assert_eq!(
+                clock.pose(WAIT + elapsed, true, true, false),
+                Some(IdlePose::Garden { stage, elapsed })
+            );
+            let end = WAIT + DAYDREAM_DURATION;
+            assert!(clock.pose(end, true, true, false).is_none());
+            assert!(clock.pose(end + WAIT - BLEND, true, true, false).is_none());
+            assert!(clock.pose(end + WAIT, true, true, false).is_some());
+            clock.start_garden(stage);
+            if music {
+                assert!(matches!(
+                    clock.pose(end + WAIT + BLEND, true, true, true),
+                    Some(IdlePose::Music { .. })
+                ));
+            } else {
+                clock.touch();
+                assert!(clock.pose(end + WAIT + BLEND, true, true, false).is_none());
+            }
+            clock.reset();
         }
     }
 
@@ -283,6 +350,33 @@ mod tests {
             clock.seated(WAIT * 3 + BLEND, true, false, seat(WAIT * 3 + BLEND)),
             seat(WAIT * 3 + BLEND)
         );
+    }
+
+    #[test]
+    fn chair_hug_is_desktop_only_and_music_or_seating_can_interrupt() {
+        assert!(DESKTOP_ACTIONS.contains(&PetAction::ChairHug));
+        assert!(!SEATED_ACTIONS.contains(&PetAction::ChairHug));
+        for music in [false, true] {
+            let mut clock = DaydreamClock::default();
+            clock.pose(Duration::ZERO, true, true, false);
+            assert_eq!(
+                clock.observe_with(WAIT, true, || PetAction::ChairHug),
+                Some(IdlePose::ChairHug(Duration::ZERO))
+            );
+            assert!(!clock.blocks_seating(false));
+            if music {
+                assert!(matches!(
+                    clock.pose(WAIT + BLEND, true, true, true),
+                    Some(IdlePose::Music { .. })
+                ));
+            } else {
+                assert_eq!(
+                    clock.seated(WAIT + BLEND, true, false, seat(BLEND)),
+                    seat(BLEND)
+                );
+            }
+            assert!(clock.action.is_none());
+        }
     }
 
     #[test]
@@ -498,9 +592,11 @@ mod tests {
             PetAction::Juice,
             PetAction::Juice,
             PetAction::Desk,
+            PetAction::ChairHug,
         ] {
             start += WAIT;
             let pose = |elapsed| match action {
+                PetAction::ChairHug => IdlePose::ChairHug(elapsed),
                 PetAction::Guitar => IdlePose::Guitar(elapsed),
                 PetAction::Desk => IdlePose::Desk(elapsed),
                 PetAction::Juice => IdlePose::Juice {

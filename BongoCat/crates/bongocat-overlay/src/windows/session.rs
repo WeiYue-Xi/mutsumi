@@ -258,6 +258,7 @@ pub(crate) struct ProductOverlaySession {
     pub(crate) placement: OverlayPlacementConstraint,
     pub(crate) seat: window_seat::WindowSeat,
     pub(crate) walk: auto_walk::Walk,
+    pub(crate) garden: garden::Garden,
     pub(crate) music: Option<bongocat_platform::MusicPlayback>,
     /// Monotonic base for every time-based rule in this session. The hover fade
     /// and the placement settle delay both measure elapsed time from it, so the
@@ -368,6 +369,7 @@ impl ProductOverlaySession {
             placement: OverlayPlacementConstraint::default(),
             seat: Default::default(),
             walk: auto_walk::Walk::default(),
+            garden: Default::default(),
             music: None,
             session_started: Instant::now(),
         })
@@ -627,6 +629,23 @@ impl ProductOverlaySession {
                 playing,
             )
         };
+        let clock = &mut self.overlay.window._state.daydream;
+        let focus = self
+            .hud_consumer
+            .as_ref()
+            .map(HudConsumer::focus_progress)
+            .unwrap_or_default();
+        let garden_ready = available
+            && supported
+            && seat.is_none()
+            && !playing
+            && !self.walk.in_transit()
+            && clock.automatic_desktop();
+        let idle_pose = self
+            .garden
+            .tick(now, garden_ready, idle_pose, focus)
+            .map(|stage| clock.start_garden(stage))
+            .or(idle_pose);
         let resting = self
             .runtime_client
             .set_daydream(self.overlay.renderer.model_generation, idle_pose);

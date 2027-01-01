@@ -228,6 +228,7 @@ impl ProductOverlaySession {
 
     #[cfg(target_os = "windows")]
     pub fn stop_pet_action(&mut self) {
+        self.inner.garden = Default::default();
         self.inner.walk.stop(&self.inner.runtime_client);
         let clock = &mut self.inner.overlay.window._state.daydream;
         clock.touch();

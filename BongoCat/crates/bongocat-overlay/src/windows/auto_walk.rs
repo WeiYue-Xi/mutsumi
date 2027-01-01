@@ -335,6 +335,220 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "requires the private Mutsumi model and stage atlas"]
+    fn cucumber_growth_has_stationary_pot_and_visible_reward() {
+        use bongocat_runtime::{GardenStage::*, IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        let bounds = capture.overlay.window.bounds_for_scale(160).unwrap();
+        capture.overlay.resize(bounds).unwrap();
+        let n = capture.overlay.renderer.width;
+        let save = std::env::var_os("MUTSUMI_GARDEN_PREVIEW");
+        let full = std::env::var_os("MUTSUMI_GARDEN_FRAMES").is_some();
+        for (name, dressed) in [("school", false), ("stage", true)] {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: dressed,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+            let mut base = None;
+            let mut nap = None;
+            for (stage, frames) in [
+                (Sow, vec![0, 400, 850, 1120, 1890, 4580, 9600, 10000]),
+                (Wait, vec![2000, 9400, 10000]),
+                (
+                    Water,
+                    vec![
+                        0, 480, 900, 1410, 1920, 2230, 2800, 3500, 4100, 5000, 9400, 10000,
+                    ],
+                ),
+                (Watch, vec![1100, 3500, 9000, 10000]),
+                (Nap, vec![2100, 3500, 5500, 9100, 10000]),
+                (Harvest, vec![0, 1100, 1540, 2180, 3000, 6890, 9600, 10000]),
+            ] {
+                let times = if full && !dressed {
+                    (0..=10000).step_by(50).collect()
+                } else {
+                    frames
+                };
+                for ms in times {
+                    let accepted = client.set_daydream(
+                        generation,
+                        Some(IdlePose::Garden {
+                            stage,
+                            elapsed: Duration::from_millis(ms),
+                        }),
+                    );
+                    assert_eq!(accepted, ms < 10000);
+                    let frame = read_pose(&mut capture);
+                    if let Some(path) = &save {
+                        image::save_buffer(
+                            Path::new(path).join(format!("{name}-{stage:?}-{ms}.png")),
+                            frame.pixels(),
+                            n,
+                            n,
+                            image::ColorType::Rgba8,
+                        )
+                        .unwrap();
+                    }
+                    let visible = (650..=9200).contains(&ms);
+                    if visible {
+                        let row = frame
+                            .pixels()
+                            .chunks_exact(4)
+                            .skip((n * 9 / 10 * n + n * 3 / 5) as usize)
+                            // End at the pot's outer edge, before the wicker basket.
+                            .take((n * 24 / 100) as usize)
+                            .filter(|p| p[0] > 185 && p[1] < 185 && p[2] < 130 && p[3] > 200)
+                            .count();
+                        assert!(row > n as usize / 8, "pot missing {stage:?} {ms}: {row}");
+                        assert_eq!(*base.get_or_insert(row), row);
+                    }
+                    if ms == 10000 {
+                        let pot_left = frame
+                            .pixels()
+                            .chunks_exact(4)
+                            .skip((n * 9 / 10 * n + n * 3 / 5) as usize)
+                            .take((n * 24 / 100) as usize)
+                            .any(|p| p[0] > 185 && p[1] < 185 && p[2] < 130 && p[3] > 200);
+                        assert!(!pot_left, "pot still visible {name} {stage:?}");
+                    }
+                    if stage == Nap && matches!(ms, 2100 | 3500 | 5500) {
+                        // Compare the hands, sprout, pot and knees in the actual GPU output.
+                        let size = n as usize;
+                        let mut fixed = Vec::new();
+                        // Sample inside the silhouettes, excluding the hair behind the hands.
+                        for (x0, y0, x1, y1) in [
+                            (35, 88, 56, 96),
+                            (63, 83, 83, 96),
+                            (75, 70, 79, 74),
+                            (73, 74, 74, 78), // Stem interior, excluding transparent fringe.
+                            (69, 72, 71, 73),
+                            (59, 77, 62, 80),
+                            (65, 74, 68, 78),
+                        ] {
+                            for y in size * y0 / 100..size * y1 / 100 {
+                                let start = 4 * (y * size + size * x0 / 100);
+                                let end = 4 * (y * size + size * x1 / 100);
+                                fixed.extend_from_slice(&frame.pixels()[start..end]);
+                            }
+                        }
+                        let first = nap.get_or_insert_with(|| fixed.clone());
+                        assert!(*first == fixed, "moving nap anchors {name} {ms}");
+                    }
+                    if stage == Harvest && (2800..=9000).contains(&ms) {
+                        let basket = frame
+                            .pixels()
+                            .chunks_exact(4)
+                            .enumerate()
+                            .filter(|(i, p)| {
+                                *i % n as usize > n as usize * 86 / 100
+                                    && p[1] > p[0]
+                                    && p[1] > p[2]
+                                    && p[3] > 200
+                            })
+                            .count();
+                        assert!(basket > n as usize, "missing basket cucumbers {name} {ms}");
+                        let green = frame
+                            .pixels()
+                            .chunks_exact(4)
+                            .enumerate()
+                            .filter(|(i, p)| {
+                                *i % (n as usize) < n as usize * 6 / 10
+                                    && p[0] < 90
+                                    && p[1] > 100
+                                    && p[2] < 80
+                                    && p[3] > 200
+                            })
+                            .count();
+                        assert!(green > n as usize, "reward {name} {ms} {green}");
+                    }
+                }
+            }
+        }
+        capture.finish().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and stage atlas"]
+    fn chair_hug_holds_still_and_clears_in_both_outfits() {
+        use bongocat_runtime::{IdlePose, ModelSettings};
+        let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
+        let client = capture.runtime.client();
+        let generation = capture.overlay.renderer.model_generation;
+        let bounds = capture.overlay.window.bounds_for_scale(160).unwrap();
+        capture.overlay.resize(bounds).unwrap();
+        let n = capture.overlay.renderer.width;
+        let save = std::env::var_os("MUTSUMI_HUG_PREVIEW");
+        let animate = std::env::var_os("MUTSUMI_HUG_FRAMES").is_some();
+        for (name, stage) in [("school", false), ("stage", true)] {
+            let seq = client
+                .send(RuntimeCommand::SetModelSettings(ModelSettings {
+                    mutsumi_stage_outfit: stage,
+                    ..Default::default()
+                }))
+                .unwrap();
+            client.wait_for_command(seq, RUNTIME_TIMEOUT).unwrap();
+            let times = if animate {
+                (0..=10000).step_by(50).collect()
+            } else {
+                vec![0, 300, 500, 850, 1500, 2450, 2950, 4600, 7900, 9600, 10000]
+            };
+            for ms in times {
+                assert_eq!(
+                    client.set_daydream(
+                        generation,
+                        Some(IdlePose::ChairHug(Duration::from_millis(ms)))
+                    ),
+                    ms < 10000
+                );
+                let frame = read_pose(&mut capture);
+                if let Some(path) = &save {
+                    image::save_buffer(
+                        Path::new(path).join(format!("{name}-{ms:05}.png")),
+                        frame.pixels(),
+                        n,
+                        n,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                }
+                if (850..=9000).contains(&ms) || ms == 0 || ms == 10000 {
+                    let pink = frame
+                        .pixels()
+                        .chunks_exact(4)
+                        .filter(|p| p[3] > 200 && p[0] > 200 && p[1] < 135 && p[2] > 130)
+                        .count();
+                    assert_eq!(
+                        pink > (n * n / 220) as usize,
+                        ms > 0 && ms < 10000,
+                        "{name} {ms} pink={pink}"
+                    );
+                    let metal = frame
+                        .pixels()
+                        .chunks_exact(4)
+                        .enumerate()
+                        .filter(|(i, p)| {
+                            let x = (*i as u32 % n) as f32 / n as f32;
+                            let y = (*i as u32 / n) as f32 / n as f32;
+                            y > 0.83 && (x - 0.5).abs() > 0.12 && p[3] > 180
+                        })
+                        .count();
+                    assert_eq!(
+                        metal > n as usize / 2,
+                        ms > 0 && ms < 10000,
+                        "{name} {ms} chair={metal}"
+                    );
+                }
+            }
+        }
+        capture.finish().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the private Mutsumi model and stage atlas"]
     fn hair_trails_a_drag_in_both_outfits_and_on_the_sill() {
         use bongocat_runtime::{IdlePose, ModelSettings};
         let mut capture = CoverCaptureSession::start(mutsumi()).unwrap();
@@ -494,6 +708,25 @@ pub(super) mod tests {
         capture.finish().unwrap();
     }
 
+    fn assert_hands_on_sill(pixels: &[u8], size: u32) {
+        // Check for skin on both sides of the skirt, just above and below the edge.
+        // An open standing palm, a detached hand or an outfit scale offset misses a row.
+        let n = size as usize;
+        for y in [n * 69 / 100, n * 71 / 100] {
+            for center in [n * 30 / 100, n * 70 / 100] {
+                let from = y * n + center - n / 17;
+                let count = pixels[4 * from..4 * (from + n / 9)]
+                    .chunks_exact(4)
+                    .filter(|p| p[3] > 220 && p[0] > 245 && p[1] > 215 && p[2] > 196 && p[2] < 240)
+                    .count();
+                assert!(
+                    count > n / 55,
+                    "sill hand at {center},{y} on {size}px: {count} skin pixels"
+                );
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires the private Mutsumi model and both stage atlases"]
     fn mutsumi_seated_feet_swing_below_the_edge_in_both_outfits() {
@@ -541,6 +774,9 @@ pub(super) mod tests {
                     matches!(t, 3100 | 14100),
                     "{name}: {t}ms, guitar pixels={guitar}"
                 );
+                if !matches!(t, 3100 | 14100) {
+                    assert_hands_on_sill(frame.pixels(), size);
+                }
                 if let Some(path) = std::env::var_os("MUTSUMI_SEAT_PREVIEW") {
                     image::save_buffer(
                         Path::new(&path).join(format!("{name}-{t}.png")),
@@ -640,6 +876,9 @@ pub(super) mod tests {
                         .collect::<Vec<_>>();
                     if matches!(ms, 0 | 10000) {
                         assert!(juice.len() < 50);
+                        if seated {
+                            assert_hands_on_sill(frame.pixels(), size);
+                        }
                     } else if matches!(ms, 650 | 2200 | 5000 | 7200 | 9300) {
                         assert!(juice.len() > 150, "{name} at {ms}: {}", juice.len());
                         heights.push(juice[juice.len() / 2]);
@@ -1149,6 +1388,7 @@ pub(super) mod tests {
                     Some(
                         IdlePose::Guitar(Duration::ZERO)
                             | IdlePose::Desk(Duration::ZERO)
+                            | IdlePose::ChairHug(Duration::ZERO)
                             | IdlePose::Juice {
                                 elapsed: Duration::ZERO,
                                 seat: None
@@ -1205,6 +1445,7 @@ pub(super) mod tests {
                 assert!(!walk.requested() && walk.trip.is_none());
                 let pose = match action {
                     PetAction::Desk => IdlePose::Desk(Duration::ZERO),
+                    PetAction::ChairHug => unreachable!("idle only"),
                     PetAction::Guitar => IdlePose::Guitar(Duration::ZERO),
                     PetAction::Juice => IdlePose::Juice {
                         elapsed: Duration::ZERO,
